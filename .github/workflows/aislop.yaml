@@ -271,7 +271,7 @@ jobs:
       - name: 'Run aislop quality gate (changed files)'
         id: 'scan'
         # yamllint disable-line rule:line-length
-        uses: lfreleng-actions/aislop-scan-action@3e9f88548813da581d2158a34c35652ff27045ae  # v0.6.0
+        uses: lfreleng-actions/aislop-scan-action@3082e4a4dc58dce81d283b7fe28bccea0a02dd2f  # v0.7.0
         with:
           # In ratchet mode the diff base is the merge base resolved
           # above, the commit the base scan below covers, so the ratchet
@@ -340,7 +340,7 @@ jobs:
         if: ${{ steps.base_tree.outputs.ready == 'true' }}
         continue-on-error: true
         # yamllint disable-line rule:line-length
-        uses: lfreleng-actions/aislop-scan-action@3e9f88548813da581d2158a34c35652ff27045ae  # v0.6.0
+        uses: lfreleng-actions/aislop-scan-action@3082e4a4dc58dce81d283b7fe28bccea0a02dd2f  # v0.7.0
         with:
           scan-mode: 'changes'
           base: '${{ steps.base_tree.outputs.head-sha }}'
