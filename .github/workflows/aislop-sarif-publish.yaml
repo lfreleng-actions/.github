@@ -157,7 +157,7 @@ jobs:
       - name: 'Run aislop scan (full repository)'
         id: 'scan'
         # yamllint disable-line rule:line-length
-        uses: lfreleng-actions/aislop-scan-action@6de0cb44b335ae1497d9ff55363b72d740de6401  # v0.5.0
+        uses: lfreleng-actions/aislop-scan-action@3e9f88548813da581d2158a34c35652ff27045ae  # v0.6.0
         with:
           scan-mode: 'full'
           # This workflow publishes results, it does not gate: the
