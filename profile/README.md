@@ -69,6 +69,7 @@ with signed tags and provenance attestations.
 | [nexus-publish-action]           | Publish content to Sonatype Nexus Repository servers        |
 | [log-publish-action]             | Publish build logs and test reports to an S3 log server     |
 | [nexus-docker-login-action]      | Docker login for all registries in Nexus3 and DockerHub     |
+| [docker-tags-action]             | Compute the tags for each Docker image a build publishes    |
 | [docker-release-detect-action]   | Parse merged container release files into a promotion plan  |
 | [docker-promote-action]          | Copy staged Docker images to release tags without a rebuild |
 | [helm-chart-publish-action]      | Publish Helm Charts to an OCI container repository          |
@@ -102,10 +103,8 @@ with signed tags and provenance attestations.
 
 | Action                                | Description                                               |
 | ------------------------------------- | --------------------------------------------------------- |
-| [python-project-name-action]          | Extract a Python project name and derive the package name |
 | [python-project-version-action]       | Return the version of a Python project                    |
 | [python-project-version-patch-action] | Replace/update the Python project version string          |
-| [python-dynamic-version-action]       | Check dynamic versioning setup in pyproject.toml          |
 | [python-dependencies-update-action]   | Update the dependencies of a Python project               |
 
 <!-- markdownlint-enable MD013 -->
@@ -119,7 +118,6 @@ with signed tags and provenance attestations.
 | [tag-validate-action]                   | Unified tag validation for SemVer/CalVer and cryptographic signatures |
 | [tag-validate-semantic-action]          | Check a string/tag for Semantic Versioning conformity                 |
 | [tag-validate-calver-action]            | Check a string/tag for Calendar Versioning conformity                 |
-| [tag-push-verify-action]                | Verify a workflow trigger was a tag push of a given type              |
 | [python-project-tag-push-verify-action] | Check a pushed tag matches the declared Python project version        |
 | [version-extract-action]                | Extract version strings from supported software project types         |
 | [supported-versions-action]             | Resolve the supported release lines of languages and build tools      |
@@ -149,6 +147,7 @@ with signed tags and provenance attestations.
 
 | Action                           | Description                                                             |
 | -------------------------------- | ----------------------------------------------------------------------- |
+| [apt-https-enforce-action]       | Switch APT sources to HTTPS on runners and in containers                |
 | [credential-load-action]         | Retrieve project/repository specific credentials from a 1Password vault |
 | [grype-scan-action]              | Scan SBOMs, images, or directories for vulnerabilities with Grype       |
 | [harden-runner-block-action]     | Load an egress allow-list for step-security/harden-runner block mode    |
@@ -291,13 +290,15 @@ verify the actions and workflows in this organisation:
 
 <!-- markdownlint-disable MD013 -->
 
-| Repository                  | Purpose                                                                                                |
-| --------------------------- | ------------------------------------------------------------------------------------------------------ |
-| [actions-template]          | Template repository for creating new GitHub Actions                                                    |
-| [workflows-template]        | Template repository for creating reusable workflow repositories                                        |
-| [bots-template]             | Template repository for creating Copilot-driven GitHub bots                                            |
-| [.github]                   | Organisation-wide configuration (default community health files, shared release-drafter configuration) |
-| [releng-reusable-workflows] | Shared/common workflows leveraging these actions (hosted in the [lfit](https://github.com/lfit) org)   |
+| Repository                   | Purpose                                                                                                |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------ |
+| [actions-template]           | Template repository for creating new GitHub Actions                                                    |
+| [workflows-template]         | Template repository for creating reusable workflow repositories                                        |
+| [bots-template]              | Template repository for creating Copilot-driven GitHub bots                                            |
+| [.github]                    | Organisation-wide configuration (default community health files, shared release-drafter configuration) |
+| [publishing-action-standard] | Contract, conformance tests and alignment guidance for publishing actions                              |
+| [prek-hook-bundles]          | Signed, prebuilt prek hook environments for linting across the organisation                            |
+| [releng-reusable-workflows]  | Shared/common workflows leveraging these actions (hosted in the [lfit](https://github.com/lfit) org)   |
 
 <!-- markdownlint-enable MD013 -->
 
@@ -459,6 +460,7 @@ to all repositories unless otherwise stated.
 [nexus-publish-action]: https://github.com/lfreleng-actions/nexus-publish-action
 [log-publish-action]: https://github.com/lfreleng-actions/log-publish-action
 [nexus-docker-login-action]: https://github.com/lfreleng-actions/nexus-docker-login-action
+[docker-tags-action]: https://github.com/lfreleng-actions/docker-tags-action
 [docker-release-detect-action]: https://github.com/lfreleng-actions/docker-release-detect-action
 [docker-promote-action]: https://github.com/lfreleng-actions/docker-promote-action
 [helm-chart-publish-action]: https://github.com/lfreleng-actions/helm-chart-publish-action
@@ -478,17 +480,14 @@ to all repositories unless otherwise stated.
 [openstack-cron-action]: https://github.com/lfreleng-actions/openstack-cron-action
 
 <!-- Python Project Metadata Actions -->
-[python-project-name-action]: https://github.com/lfreleng-actions/python-project-name-action
 [python-project-version-action]: https://github.com/lfreleng-actions/python-project-version-action
 [python-project-version-patch-action]: https://github.com/lfreleng-actions/python-project-version-patch-action
-[python-dynamic-version-action]: https://github.com/lfreleng-actions/python-dynamic-version-action
 [python-dependencies-update-action]: https://github.com/lfreleng-actions/python-dependencies-update-action
 
 <!-- Tag & Version Validation Actions -->
 [tag-validate-action]: https://github.com/lfreleng-actions/tag-validate-action
 [tag-validate-semantic-action]: https://github.com/lfreleng-actions/tag-validate-semantic-action
 [tag-validate-calver-action]: https://github.com/lfreleng-actions/tag-validate-calver-action
-[tag-push-verify-action]: https://github.com/lfreleng-actions/tag-push-verify-action
 [python-project-tag-push-verify-action]: https://github.com/lfreleng-actions/python-project-tag-push-verify-action
 [version-extract-action]: https://github.com/lfreleng-actions/version-extract-action
 [supported-versions-action]: https://github.com/lfreleng-actions/supported-versions-action
@@ -504,6 +503,7 @@ to all repositories unless otherwise stated.
 [gerrit-docker-k8s]: https://github.com/lfreleng-actions/gerrit-docker-k8s
 
 <!-- Security & Credentials Actions -->
+[apt-https-enforce-action]: https://github.com/lfreleng-actions/apt-https-enforce-action
 [credential-load-action]: https://github.com/lfreleng-actions/credential-load-action
 [grype-scan-action]: https://github.com/lfreleng-actions/grype-scan-action
 [harden-runner-block-action]: https://github.com/lfreleng-actions/harden-runner-block-action
@@ -592,6 +592,8 @@ to all repositories unless otherwise stated.
 [workflows-template]: https://github.com/lfreleng-actions/workflows-template
 [bots-template]: https://github.com/lfreleng-actions/bots-template
 [.github]: https://github.com/lfreleng-actions/.github
+[publishing-action-standard]: https://github.com/lfreleng-actions/publishing-action-standard
+[prek-hook-bundles]: https://github.com/lfreleng-actions/prek-hook-bundles
 [releng-reusable-workflows]: https://github.com/lfit/releng-reusable-workflows
 
 <!-- Tools -->
