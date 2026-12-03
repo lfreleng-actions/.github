@@ -105,7 +105,6 @@ with signed tags and provenance attestations.
 | ------------------------------------- | --------------------------------------------------------- |
 | [python-project-version-action]       | Return the version of a Python project                    |
 | [python-project-version-patch-action] | Replace/update the Python project version string          |
-| [python-dependencies-update-action]   | Update the dependencies of a Python project               |
 
 <!-- markdownlint-enable MD013 -->
 
@@ -482,7 +481,6 @@ to all repositories unless otherwise stated.
 <!-- Python Project Metadata Actions -->
 [python-project-version-action]: https://github.com/lfreleng-actions/python-project-version-action
 [python-project-version-patch-action]: https://github.com/lfreleng-actions/python-project-version-patch-action
-[python-dependencies-update-action]: https://github.com/lfreleng-actions/python-dependencies-update-action
 
 <!-- Tag & Version Validation Actions -->
 [tag-validate-action]: https://github.com/lfreleng-actions/tag-validate-action
