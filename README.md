@@ -42,9 +42,12 @@ level. Each entry below says how the rest reach repositories.
   the action catalogue in [`profile/README.md`](profile/README.md) by
   category, the reusable workflow repositories, and the workflow
   conventions, linking to them rather than copying entries, so the
-  action list lives in one place. Maintainers edit it by hand: a new
-  catalogue category in `profile/README.md` needs a matching link in
-  `llms.txt`.
+  action list lives in one place. Maintainers edit it by hand, and its
+  content overlaps the catalogue: a new category in `profile/README.md`
+  needs a matching link in `llms.txt`, and a change to a category's
+  entries can outdate the phrase `llms.txt` uses to describe it. Check
+  both files whenever either changes; the weekly `repo-audit.yaml`
+  messages carry the same reminder.
 
 ### Organisation Profile
 
