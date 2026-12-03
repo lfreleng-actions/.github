@@ -25,6 +25,14 @@
 #   is absent and the scan under-reports, and an absent status settles
 #   nothing. Both fail.
 #
+#   Where the installed aislop has the `--ruff` switch (0.24.0 and
+#   later) the gate passes `--ruff project`, so the Ruff in the
+#   project's virtual environment or on PATH scans Python, not aislop's
+#   packaged engine: that engine covers a subset of Ruff's rules and
+#   reports the rest as a notice, a finding here. With no Ruff to run,
+#   such an aislop stops without a report, which fails as a scan that
+#   did not run.
+#
 #   The gate runs aislop with AISLOP_NO_TELEMETRY=1, whatever the
 #   caller's environment holds.
 #
@@ -95,6 +103,19 @@ scope_files "$mode" > "$files"
 # a CI runner too. The gate has no use for that, and a job with
 # restricted egress should not have to allow the host.
 export AISLOP_NO_TELEMETRY=1
+
+# aislop 0.23.0 began scanning Python with a packaged engine that
+# implements a subset of Ruff's rules and reports the rest as a
+# ruff/unsupported-rules notice: a finding, on every Python change.
+# 0.24.0 added a switch that runs the project's Ruff instead. Earlier
+# releases reject the switch, so ask the installed one whether it has
+# it. A probe that fails leaves the scan as it was, whatever it printed
+# before it failed: only a probe that succeeded is read.
+if help="$(aislop ci --help 2>/dev/null)"; then
+  case "$help" in
+    *--ruff*) set -- "$@" --ruff project ;;
+  esac
+fi
 
 # aislop's exit code is not the gate: it exits 0 on warning-only
 # reports. Capture the report and judge it on its content. The status

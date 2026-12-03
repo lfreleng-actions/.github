@@ -18,10 +18,32 @@ from .conftest import write
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
+    from pathlib import Path
 
     from .conftest import GitRepo, Outcome, Stub
 
 SCRIPT = "aislop-gate.sh"
+
+# An aislop that has the --ruff switch, as 0.24.0 and later do: its
+# `ci --help` names the switch, and any other call replays the canned
+# report. The plain stub stands for an earlier release: it answers the
+# help call with the report, which names no switch. STUB_HELP_EXIT is
+# the help call's exit status, and STUB_HELP_QUIET makes it print
+# nothing, so a test can fail the probe before or after it names the
+# switch.
+SWITCH_STUB_SOURCE = """\
+#!/bin/sh
+if [ "$*" = 'ci --help' ]; then
+  env > "$STUB_ENV.help"
+  if [ -z "${STUB_HELP_QUIET:-}" ]; then
+    echo '  --ruff <mode>  Python lint and format engine'
+  fi
+  exit "${STUB_HELP_EXIT:-0}"
+fi
+printf '%s\\0' "$0" "$@" > "$STUB_ARGV"
+cat "$STUB_STDOUT"
+exit "${STUB_EXIT:-0}"
+"""
 
 EXIT_CLEAN = 0
 EXIT_FINDINGS = 1
@@ -111,6 +133,20 @@ def untracked_python(git_repo: GitRepo) -> GitRepo:
     return git_repo
 
 
+@pytest.fixture
+def make_switch_stub(
+    make_stub: Callable[[str, str, int], Stub], stub_path: Path
+) -> Callable[[str, int], Stub]:
+    """Return a factory for an aislop stub that has the --ruff switch."""
+
+    def factory(stdout: str, exit_code: int = 0) -> Stub:
+        stub = make_stub("aislop", stdout, exit_code)
+        _ = write(stub_path / "aislop", SWITCH_STUB_SOURCE, executable=True)
+        return stub
+
+    return factory
+
+
 def test_usage_without_arguments(run_script: Callable[..., Outcome]) -> None:
     """No mode is a usage error, not a vacuous pass."""
     outcome = run_script(SCRIPT)
@@ -167,6 +203,109 @@ def test_aislop_runs_with_telemetry_off(
     outcome = run_script(SCRIPT, "--staged", cwd=staged_markdown.path, extra_env=extra)
     assert outcome.returncode == EXIT_CLEAN, outcome.stderr
     assert stub.env().get("AISLOP_NO_TELEMETRY") == "1"
+
+
+@pytest.mark.parametrize("mode", ["--staged", "--changes"])
+def test_project_ruff_is_selected_where_aislop_has_the_switch(
+    run_script: Callable[..., Outcome],
+    staged_python: GitRepo,
+    make_switch_stub: Callable[[str, int], Stub],
+    mode: str,
+) -> None:
+    """Python is scanned by the project's Ruff, not aislop's own engine.
+
+    From 0.23.0 aislop scans Python with a packaged engine that covers
+    a subset of Ruff's rules and reports the rest as a notice: a finding
+    here, on every Python change. Where the installed aislop has the
+    switch, the gate asks for the project's Ruff instead.
+    """
+    stub = make_switch_stub(report(), 0)
+    outcome = run_script(SCRIPT, mode, cwd=staged_python.path)
+    assert outcome.returncode == EXIT_CLEAN, outcome.stderr
+    assert stub.argv()[1:] == ["ci", mode, "--ruff", "project"]
+
+
+def test_project_ruff_follows_the_merge_base(
+    run_script: Callable[..., Outcome],
+    git_repo: GitRepo,
+    make_switch_stub: Callable[[str, int], Stub],
+) -> None:
+    """The switch joins the base-ref scan after the resolved merge base."""
+    fork_point = git_repo.head()
+    git_repo.run("checkout", "-q", "-b", "feature")
+    git_repo.commit("Feat: branch work")
+
+    stub = make_switch_stub(report(), 0)
+    outcome = run_script(SCRIPT, "main", cwd=git_repo.path)
+
+    assert outcome.returncode == EXIT_CLEAN, outcome.stderr
+    assert stub.argv()[1:] == [
+        "ci",
+        "--changes",
+        "--base",
+        fork_point,
+        "--ruff",
+        "project",
+    ]
+
+
+def test_switch_probe_runs_with_telemetry_off(
+    run_script: Callable[..., Outcome],
+    staged_markdown: GitRepo,
+    make_switch_stub: Callable[[str, int], Stub],
+) -> None:
+    """Asking aislop whether it has the switch reports no usage either."""
+    stub = make_switch_stub(report(lint_skipped=True), 0)
+    outcome = run_script(
+        SCRIPT,
+        "--staged",
+        cwd=staged_markdown.path,
+        extra_env={"AISLOP_NO_TELEMETRY": "0"},
+    )
+    assert outcome.returncode == EXIT_CLEAN, outcome.stderr
+    probe_env = stub.env_file.with_name(f"{stub.env_file.name}.help")
+    assert "AISLOP_NO_TELEMETRY=1" in probe_env.read_text(encoding="utf-8").splitlines()
+
+
+@pytest.mark.parametrize(
+    "probe_env",
+    [
+        {"STUB_HELP_EXIT": "1", "STUB_HELP_QUIET": "1"},
+        {"STUB_HELP_EXIT": "1"},
+    ],
+    ids=["silent", "after-naming-the-switch"],
+)
+def test_failed_switch_probe_leaves_the_scan_unchanged(
+    run_script: Callable[..., Outcome],
+    staged_markdown: GitRepo,
+    make_switch_stub: Callable[[str, int], Stub],
+    probe_env: dict[str, str],
+) -> None:
+    """An aislop that cannot answer the probe is scanned without the switch.
+
+    What a failed probe printed settles nothing: one that names the
+    switch and then exits nonzero is as much a failure as a silent one.
+    """
+    stub = make_switch_stub(report(lint_skipped=True), 0)
+    outcome = run_script(
+        SCRIPT,
+        "--staged",
+        cwd=staged_markdown.path,
+        extra_env=probe_env,
+    )
+    assert outcome.returncode == EXIT_CLEAN, outcome.stderr
+    assert stub.argv()[1:] == ["ci", "--staged"]
+
+
+def test_missing_project_ruff_is_a_failed_scan(
+    run_script: Callable[..., Outcome],
+    staged_python: GitRepo,
+    make_switch_stub: Callable[[str, int], Stub],
+) -> None:
+    """With no Ruff to run, aislop stops without a report; that fails."""
+    _ = make_switch_stub("", 1)
+    outcome = run_script(SCRIPT, "--staged", cwd=staged_python.path)
+    assert outcome.returncode == EXIT_NO_REPORT
 
 
 def test_warning_only_report_fails(

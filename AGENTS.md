@@ -862,6 +862,14 @@ Recorded so agents stop rediscovering them.
   indistinguishable from a clean pass. The gate script checks the
   report's engine status by outcome, so bundled and system engines both
   count; `aislop doctor` shows which are available.
+- **aislop 0.23.0 and later scans Python with its own engine, not
+  Ruff.** Verified against 0.24.0: the packaged engine implements a
+  subset of Ruff's rules and reports the rest as a
+  `ruff/unsupported-rules` notice, a finding under §9.1 on every Python
+  change. From 0.24.0, `--ruff project` runs the Ruff in the project's
+  `.venv` or on the PATH instead, and stops the scan when it finds
+  none. The gate script passes the switch where aislop has it; 0.23.x
+  has none.
 - **`CI=true` does not stop aislop's telemetry.** Verified against
   0.20.0: aislop tests its configuration before `CI`, and the default
   configuration enables telemetry, so the `CI` test is never reached.
