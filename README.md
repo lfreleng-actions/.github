@@ -1291,10 +1291,14 @@ discovery warns about each named repository it removes.
 
 #### Behaviour
 
-- Runs with `--action-calls report`, so each pull request carries a
-  diff confined to allow-list pins. Action version bumps belong to
-  Dependabot, and mixing them makes the change harder to review and
-  harder to revert.
+- Runs with `--action-calls off`, so the action-call check does not
+  run at all and each pull request carries a diff confined to
+  allow-list pins. Action version bumps belong to Dependabot, and
+  mixing them makes the change harder to review and harder to revert.
+  The sweep reads the allow-list section of the linter's report alone;
+  measured across 146 repositories with a cold cache, skipping the
+  check cut the linter's wall time from 8 min 29 s to 1 min 12 s and
+  left that section of every report unchanged.
 - The pinned reference and its version comment change, and nothing
   else: quoting style, spacing and comment position all survive.
 - Every pin moves to the newest release of its host, with no cooldown.
@@ -1445,12 +1449,13 @@ the organisation variable without a word.
 The bot's token writes and does nothing else. Repository discovery and
 the linter's own lookups use the ephemeral `GITHUB_TOKEN`: listing an
 organisation's public repositories needs no more, and
-`.github/scan-scope.json` sets `scan_private` to false. The lookups read
-public release data right across GitHub — the allow-list host, and every
-organisation whose actions these workflows call — almost none of which
-lies inside the App's repository selection. A cold-cache sweep of the
-whole family measured 2 REST calls and 174 GraphQL points, against a
-limit of 1000 per hour for each.
+`.github/scan-scope.json` sets `scan_private` to false. With the
+action-call check off, the lookups read public release data for the
+hosts the allow-list pins name and nothing else, and a host need not
+lie inside the App's repository selection. A cold-cache sweep of 146
+repositories measured at most 83 REST calls and at most 5 GraphQL
+points, against a limit of 1000 per hour for each. These are upper
+bounds: other clients shared the token during the measurement.
 
 All jobs run in the `production` environment, so environment protection
 rules can guard the App key and the Slack token.

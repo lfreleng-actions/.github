@@ -38,8 +38,9 @@
 # repository before it is tagged. Holding a release back serves
 # nothing here, and has held back the fix for a broken build. The
 # sweep passes --cooldown 0, so each run targets the newest release
-# that exists. Only allow-list pins are rewritten (--action-calls
-# report), so the override governs nothing else.
+# that exists. Only allow-list pins are rewritten: the action-call
+# check does not run at all (--action-calls off), so the override
+# governs nothing else.
 #
 # The linter itself installs from uv.lock, through the 'sweep' group in
 # this repository's pyproject.toml. An unpinned install would let one
@@ -366,14 +367,16 @@ jobs:
         shell: bash
         env:
           # The ephemeral token, not the bot's. These lookups read public
-          # release data right across GitHub -- the allow-list host, and
-          # every organisation whose actions the workflows call -- and
-          # almost none of that lies within the bot App's repository
-          # selection, which is deliberately confined to the
-          # repositories being written to. This token reads public data
-          # without qualification. Its budget is ample: a cold-cache
-          # sweep of the whole family measured 2 REST calls and 174
-          # GraphQL points against a limit of 1000 per hour for each.
+          # release data for the hosts the allow-list pins name, and
+          # nothing else with the action-call check off; a host need not
+          # lie within the bot App's repository selection, which is
+          # deliberately confined to the repositories being written
+          # to. This token reads public data without qualification. Its
+          # budget is ample: a cold-cache sweep of 146 repositories
+          # measured at most 83 REST calls and at most 5 GraphQL points
+          # against a limit of 1000 per hour for each. Those are upper
+          # bounds: other clients shared the token during the
+          # measurement.
           GITHUB_TOKEN: '${{ secrets.GITHUB_TOKEN }}'
           ORG: '${{ needs.discover.outputs.org }}'
           OVERRIDE: '${{ steps.linter.outputs.version }}'
@@ -395,10 +398,15 @@ jobs:
           # repository. See the note at the top of this file for what
           # that does and does not save.
           #
-          # --action-calls report keeps the diff to allow-list pins
-          # alone: action version bumps are Dependabot's job, and mixing
-          # them makes the pull request harder to review and harder to
-          # revert.
+          # --action-calls off skips the action-call check outright.
+          # The sweep reads the allow-list section of the report and
+          # nothing else, and the check that could touch an action call
+          # never runs, so the diff stays confined to allow-list pins:
+          # action version bumps are Dependabot's job, and mixing them
+          # makes the pull request harder to review and harder to
+          # revert. Measured across 146 repositories with a cold cache,
+          # it cut the linter's wall time from 8 min 29 s to 1 min 12 s
+          # and left the allow-list section of every report unchanged.
           #
           # --cooldown 0 targets the newest release regardless of each
           # repository's Dependabot cooldown; the note at the top of
@@ -417,7 +425,7 @@ jobs:
           "${linter[@]}" gha-workflow-linter lint repos \
             --multi-repo \
             --allow-list update \
-            --action-calls report \
+            --action-calls off \
             --cooldown 0 \
             --allow-list-org "${ORG}" \
             --json-output report.json || status=$?
