@@ -51,6 +51,13 @@
 # harden-runner runs in 'audit' mode throughout. These jobs exist to
 # report problems with the allow-list, so they must not depend on that
 # allow-list being sound.
+#
+# The schedule and the Slack message run only under lfreleng-actions
+# (github.repository_owner). A fork inherits the schedule but none of
+# the credentials, so every job skips a scheduled run there. A fork can
+# still dispatch the check to test a change, test_notification
+# included; that run skips the Slack message and says so in its step
+# summary. Pull request runs are unaffected.
 
 name: 'Allow-List DNS Check 🔎'
 
@@ -87,6 +94,11 @@ env:
 jobs:
   discover:
     name: 'Discover allow-lists'
+    # Every job carries the owner guard (see header): a skipped job does
+    # not stop one whose if: calls always().
+    if: >-
+      ${{ github.event_name != 'schedule'
+      || github.repository_owner == 'lfreleng-actions' }}
     runs-on: 'ubuntu-latest'
     timeout-minutes: 5
     permissions:
@@ -254,7 +266,10 @@ jobs:
   check:
     name: 'Check ${{ matrix.ref }}: ${{ matrix.list }}'
     needs: 'discover'
-    if: needs.discover.outputs.count != '0'
+    if: >-
+      ${{ (github.event_name != 'schedule'
+      || github.repository_owner == 'lfreleng-actions')
+      && needs.discover.outputs.count != '0' }}
     runs-on: 'ubuntu-latest'
     timeout-minutes: 5
     permissions:
@@ -346,7 +361,11 @@ jobs:
   notify:
     name: 'Report and notify Slack'
     needs: ['discover', 'check']
-    if: ${{ always() && github.event_name != 'pull_request' }}
+    if: >-
+      ${{ always()
+      && (github.event_name != 'schedule'
+      || github.repository_owner == 'lfreleng-actions')
+      && github.event_name != 'pull_request' }}
     runs-on: 'ubuntu-latest'
     timeout-minutes: 5
     # The Slack bot token is environment-scoped; running here satisfies
@@ -567,11 +586,20 @@ jobs:
         env:
           SLACK_BOT_TOKEN: '${{ secrets.SLACK_BOT_TOKEN }}'
           SLACK_CHANNEL_ID: '${{ vars.SLACK_CHANNEL_ID }}'
+          REPOSITORY_OWNER: '${{ github.repository_owner }}'
         run: |
           # Check Slack configuration
           # Missing credentials disable the integration gracefully; the
-          # step summary and annotation still carry the result.
-          if [ -n "$SLACK_BOT_TOKEN" ] && [ -n "$SLACK_CHANNEL_ID" ]; then
+          # step summary and annotation still carry the result. Only
+          # lfreleng-actions posts to the channel: a fork's test run,
+          # test_notification included, must never reach it.
+          if [ "$REPOSITORY_OWNER" != 'lfreleng-actions' ]; then
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            msg="ℹ️ Slack notification skipped: repository owner"
+            msg+=" ${REPOSITORY_OWNER} is not lfreleng-actions"
+            echo "::notice::${msg}"
+            echo "${msg}" >> "$GITHUB_STEP_SUMMARY"
+          elif [ -n "$SLACK_BOT_TOKEN" ] && [ -n "$SLACK_CHANNEL_ID" ]; then
             echo "configured=true" >> "$GITHUB_OUTPUT"
           else
             echo "configured=false" >> "$GITHUB_OUTPUT"
@@ -581,8 +609,10 @@ jobs:
           fi
 
       - name: 'Send Slack notification'
-        # yamllint disable-line rule:line-length
-        if: steps.report.outputs.notify == 'true' && steps.slack-config.outputs.configured == 'true'
+        if: >-
+          ${{ github.repository_owner == 'lfreleng-actions'
+          && steps.report.outputs.notify == 'true'
+          && steps.slack-config.outputs.configured == 'true' }}
         # yamllint disable-line rule:line-length
         uses: slackapi/slack-github-action@0bc3581177d9a0f8d555e07689384b376528e8fa  # v4.1.0
         with:

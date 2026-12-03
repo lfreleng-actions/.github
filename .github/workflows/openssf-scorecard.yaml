@@ -27,6 +27,9 @@ permissions: {}
 jobs:
   openssf-scorecard:
     name: "OpenSSF Scorecard"
+    if: >-
+      ${{ github.event_name != 'schedule'
+      || github.repository_owner == 'lfreleng-actions' }}
     # Migrated from lfit/releng-reusable-workflows, which is retiring,
     # to the security lane in lfreleng-actions/security-workflows.
     #

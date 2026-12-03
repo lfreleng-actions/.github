@@ -74,6 +74,12 @@
 #   GitHub signs them. The default branch of every repository in scope
 #   carries a required_signatures rule; a locally made commit would be
 #   unverified.
+#
+# The schedule and the Slack alerts run only under lfreleng-actions
+# (github.repository_owner, never the 'org' input). A fork inherits the
+# schedule but none of the credentials, so every job skips a scheduled
+# run there. A fork can still dispatch the sweep to test a change; that
+# run skips the Slack digest and says so in its step summary.
 
 name: 'Allow-List Bump 🔗'
 
@@ -139,6 +145,11 @@ jobs:
       contents: read
     # Shared with the SARIF publishers so scope policy lives in one place
     # (.github/scan-scope.json plus the include/exclude inputs).
+    # Every job carries the owner guard (see header): a skipped job does
+    # not stop one whose if: calls always().
+    if: >-
+      ${{ github.event_name != 'schedule'
+      || github.repository_owner == 'lfreleng-actions' }}
     uses: '$/.github/workflows/repo-discovery.yaml'
     with:
       org: '${{ inputs.org || github.repository_owner }}'
@@ -170,7 +181,10 @@ jobs:
   bump:
     name: 'Sweep allow-list pins'
     needs: 'discover'
-    if: needs.discover.outputs.count != '0'
+    if: >-
+      ${{ (github.event_name != 'schedule'
+      || github.repository_owner == 'lfreleng-actions')
+      && needs.discover.outputs.count != '0' }}
     runs-on: 'ubuntu-latest'
     timeout-minutes: 30
     # Run in a dedicated environment so execution and the bot's private
@@ -1080,6 +1094,8 @@ jobs:
     # partial digest with the failures called out beats none at all.
     if: >-
       ${{ always()
+      && (github.event_name != 'schedule'
+      || github.repository_owner == 'lfreleng-actions')
       && needs.discover.result == 'success'
       && needs.discover.outputs.count != '0'
       && !inputs.dry-run }}
@@ -1222,11 +1238,20 @@ jobs:
         env:
           SLACK_BOT_TOKEN: '${{ secrets.SLACK_BOT_TOKEN }}'
           SLACK_CHANNEL_ID: '${{ vars.SLACK_CHANNEL_ID }}'
+          REPOSITORY_OWNER: '${{ github.repository_owner }}'
         run: |
           # Check Slack configuration
           # Missing credentials disable the integration gracefully rather
-          # than failing a sweep that already did its work.
-          if [ -n "$SLACK_BOT_TOKEN" ] && [ -n "$SLACK_CHANNEL_ID" ]; then
+          # than failing a sweep that already did its work. Only
+          # lfreleng-actions posts to the channel: a fork's test run
+          # must never reach it.
+          if [ "$REPOSITORY_OWNER" != 'lfreleng-actions' ]; then
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            msg="ℹ️ Slack digest skipped: repository owner"
+            msg+=" ${REPOSITORY_OWNER} is not lfreleng-actions"
+            echo "::notice::${msg}"
+            echo "${msg}" >> "$GITHUB_STEP_SUMMARY"
+          elif [ -n "$SLACK_BOT_TOKEN" ] && [ -n "$SLACK_CHANNEL_ID" ]; then
             echo "configured=true" >> "$GITHUB_OUTPUT"
           else
             echo "configured=false" >> "$GITHUB_OUTPUT"
@@ -1236,8 +1261,10 @@ jobs:
           fi
 
       - name: 'Send Slack digest'
-        # yamllint disable-line rule:line-length
-        if: steps.digest.outputs.notify == 'true' && steps.slack-config.outputs.configured == 'true'
+        if: >-
+          ${{ github.repository_owner == 'lfreleng-actions'
+          && steps.digest.outputs.notify == 'true'
+          && steps.slack-config.outputs.configured == 'true' }}
         # yamllint disable-line rule:line-length
         uses: slackapi/slack-github-action@0bc3581177d9a0f8d555e07689384b376528e8fa  # v4.1.0
         with:
@@ -1274,11 +1301,13 @@ jobs:
     name: 'Notify Slack on failure'
     needs: ['discover', 'bump', 'notify']
     # Alert when the scheduled sweep breaks, so a silent weekly failure
-    # does not go unnoticed. Restricted to the scheduled trigger, since
-    # manual runs are watched interactively.
+    # does not go unnoticed. Restricted to the scheduled trigger under
+    # lfreleng-actions, since manual runs are watched interactively and
+    # a fork must never post to the channel.
     if: >-
       ${{ always()
       && github.event_name == 'schedule'
+      && github.repository_owner == 'lfreleng-actions'
       && (contains(needs.*.result, 'failure')
       || contains(needs.*.result, 'cancelled')) }}
     runs-on: 'ubuntu-latest'

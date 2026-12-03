@@ -98,7 +98,8 @@ level. Each entry below says how the rest reach repositories.
   never pre-resolves wildcards, so neither does the check), so the
   workflow posts the offending records to `#releng-scm` for removal or
   correction. A manual run can send a test message to verify the
-  Slack wiring. On a pull request that changes a list or the workflow,
+  Slack wiring; a run outside `lfreleng-actions` never posts (see
+  [Slack Setup](#slack-setup)). On a pull request that changes a list or the workflow,
   it checks the lists at the head commit and fails on any record that
   does not resolve, without secrets or Slack.
 - **[`repo-audit.yaml`](.github/workflows/repo-audit.yaml)** — Runs on
@@ -106,10 +107,11 @@ level. Each entry below says how the rest reach repositories.
   repositories in the organisation against the profile README and sends a
   Slack notification to `#releng-scm` when it finds new repositories
   that lack documentation or an explicit exclusion entry, or archived
-  repositories that the README still lists. It also audits
-  [`llms.txt`](llms.txt) and reports links that no longer resolve,
-  catalogue categories without a link, and archived repositories it
-  still names.
+  repositories that the README still lists; a run outside
+  `lfreleng-actions` never posts (see [Slack Setup](#slack-setup)).
+  It also audits [`llms.txt`](llms.txt) and reports links that no
+  longer resolve, catalogue categories without a link, and archived
+  repositories it still names.
 - **[`zizmor.yaml`](.github/workflows/zizmor.yaml)** — Organisation-wide
   static security audit of GitHub Actions workflows and composite actions
   using [zizmor](https://docs.zizmor.sh/). Runs on every pull request
@@ -450,12 +452,13 @@ schedule (`0 6 * * 1-5`, 06:00 UTC) it:
    [SARIF alert fingerprints](#sarif-alert-fingerprints).
 
 A final job renders the organisation posture summary to the run's step
-summary. When a **scheduled** run fails or a maintainer cancels it, the
-workflow posts a Slack alert to `#releng-scm` (reusing the
-`SLACK_BOT_TOKEN` secret and `SLACK_CHANNEL_ID` variable documented
-under [Slack Setup](#slack-setup)), so a silent daily breakage never
-slips past the team. Manual `workflow_dispatch` runs stay quiet, since
-a maintainer already watches those.
+summary. When a **scheduled** run under `lfreleng-actions` fails or a
+maintainer cancels it, the workflow posts a Slack alert to
+`#releng-scm` (reusing the `SLACK_BOT_TOKEN` secret and
+`SLACK_CHANNEL_ID` variable documented under
+[Slack Setup](#slack-setup)), so a silent daily breakage never slips
+past the team. Manual `workflow_dispatch` runs stay quiet, since a
+maintainer already watches those, and a fork skips the schedule.
 
 #### Required secret
 
@@ -704,12 +707,13 @@ zizmor publisher at 06:00) it:
    reads as one infrastructure event rather than as a wave of newly
    clean repositories.
 
-When a **scheduled** run fails or a maintainer cancels it, the workflow
-posts a Slack alert to `#releng-scm` (reusing the `SLACK_BOT_TOKEN`
-secret and `SLACK_CHANNEL_ID` variable documented under
+When a **scheduled** run under `lfreleng-actions` fails or a
+maintainer cancels it, the workflow posts a Slack alert to
+`#releng-scm` (reusing the `SLACK_BOT_TOKEN` secret and
+`SLACK_CHANNEL_ID` variable documented under
 [Slack Setup](#slack-setup)), so a silent daily breakage never slips
 past the team. Manual `workflow_dispatch` runs stay quiet, since a
-maintainer already watches those.
+maintainer already watches those, and a fork skips the schedule.
 
 #### Publisher token
 
@@ -927,8 +931,9 @@ of closing it and opening another. A clean
 repository still gets an upload with no results, so "fuzzed and clean"
 differs from "not fuzzed".
 
-When a **scheduled** run fails or a maintainer cancels it, the
-workflow posts a Slack alert as the aislop publisher does.
+When a **scheduled** run under `lfreleng-actions` fails or a
+maintainer cancels it, the workflow posts a Slack alert as the aislop
+publisher does.
 
 #### Fuzz publisher token and variables
 
@@ -1235,7 +1240,8 @@ Every Monday, `allow-list-bump.yaml` enumerates the in-scope
 repositories, clones them side by side, runs [`gha-workflow-linter`][linter]
 once across the whole set with `--multi-repo --allow-list update`, and
 opens a pull request wherever a pin moved. A Slack digest links every
-pull request.
+pull request; a run outside `lfreleng-actions` never sends it (see
+[Slack Setup](#slack-setup)).
 
 One sweep rather than a job per repository: a single hardened runner,
 one toolchain install and one linter process cover the whole family,
@@ -1455,8 +1461,8 @@ The `repo-audit.yaml` workflow:
    must have a link; and no archived repository may appear by name
 7. Posts a summary to the GitHub Actions job output
 8. Sends a Slack notification to `#releng-scm` for each kind of
-   update that needs attention. Slack rejecting one fails the run,
-   and the others still go out
+   update that needs attention, when it runs under `lfreleng-actions`.
+   Slack rejecting one fails the run, and the others still go out
 
 The `llms.txt` audit cannot judge prose: whether the phrase describing
 a category still fits that category's entries is for a maintainer to
@@ -1503,6 +1509,16 @@ checked (its pull request runs never post).
 Every Slack step sets `errors: true`: a post that Slack rejects fails
 its job, where the action's default would log a warning and leave the
 job green.
+
+The schedules and the Slack posts run under `lfreleng-actions` alone,
+judged by `github.repository_owner`, the account the workflow runs
+under, and never by a dispatch's `org` input. A fork of this
+repository inherits every scheduled workflow (the Scorecard workflow
+included) but none of the credentials, so each job skips a scheduled
+run there. A fork can still dispatch any of these workflows to test a
+change: the run does its work but skips every Slack step, and says so
+in a notice and its step summary. A job that does nothing but post to
+Slack, such as a failure alert, does not run at all.
 
 Complete the following one-time setup steps:
 
