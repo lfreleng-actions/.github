@@ -1498,8 +1498,13 @@ They reuse the same `SLACK_BOT_TOKEN` secret and `SLACK_CHANNEL_ID`
 variable, and post to `#releng-scm`: the publishers when a scheduled
 run fails, and the scheduled DNS check when an allow-list record no
 longer resolves or a check does not complete, listing every list it
-checked (its pull request runs never post). Complete the following
-one-time setup steps:
+checked (its pull request runs never post).
+
+Every Slack step sets `errors: true`: a post that Slack rejects fails
+its job, where the action's default would log a warning and leave the
+job green.
+
+Complete the following one-time setup steps:
 
 ### 1. Create a Slack App
 
