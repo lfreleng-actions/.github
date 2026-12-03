@@ -320,6 +320,15 @@ jobs:
               echo ""
               echo "The profile README links no archived repositories."
             fi
+            # Either list is put right in profile/README.md, and
+            # llms.txt describes the same catalogue by hand.
+            if [ "$COUNT" -gt 0 ] || [ "$STALE_COUNT" -gt 0 ]; then
+              echo ""
+              echo "⚠️ \`profile/README.md\` and \`llms.txt\` have overlapping"
+              echo "content: check **both** files and update them together."
+              echo "\`llms.txt\` describes each catalogue category in its own"
+              echo "words, and no tool checks that wording."
+            fi
           } >> "$GITHUB_STEP_SUMMARY"
         env:
           ACTIVE_REPOS: ${{ steps.fetch-repos.outputs.active }}
@@ -353,6 +362,10 @@ jobs:
                 text:
                   type: "mrkdwn"
                   text: "Update `profile/README.md` or `excluded-repos.json` in the <https://github.com/lfreleng-actions/.github|.github repository>."
+              - type: "section"
+                text:
+                  type: "mrkdwn"
+                  text: "⚠️ `profile/README.md` and `llms.txt` have overlapping content: check *both* files and update them together. `llms.txt` describes each catalogue category in its own words, and no tool checks that wording."
               - type: "context"
                 elements:
                   - type: "mrkdwn"
@@ -387,6 +400,10 @@ jobs:
                 text:
                   type: "mrkdwn"
                   text: "Remove their table rows and link definitions from `profile/README.md` in the <https://github.com/lfreleng-actions/.github|.github repository>."
+              - type: "section"
+                text:
+                  type: "mrkdwn"
+                  text: "⚠️ `profile/README.md` and `llms.txt` have overlapping content: check *both* files and update them together. `llms.txt` describes each catalogue category in its own words, and no tool checks that wording."
               - type: "context"
                 elements:
                   - type: "mrkdwn"
