@@ -4,8 +4,9 @@
 
 # Weekly harden-runner allow-list pin sweep.
 #
-# The workflow-repo family pins the harden-runner egress allow-list with a
-# custom uses-style coordinate consumed by harden-runner-block-action:
+# Repositories across the organisation pin the harden-runner egress
+# allow-list with a custom uses-style coordinate consumed by
+# harden-runner-block-action:
 #
 #   config: '@<sha>'                                          # v0.1.1
 #   default: 'lfreleng-actions//.github/harden-runner/...@<sha>'  # v0.12.2
@@ -22,10 +23,10 @@
 # reports a failed run.
 #
 # One sweep rather than a job per repository: a single hardened runner,
-# one toolchain install and one linter process cover the whole family,
+# one toolchain install and one linter process cover every repository,
 # and the Slack digest is assembled in the job that produced it rather
 # than passed between matrix jobs as artefacts. A multi-repository run
-# also shares one resolution cache, so the family costs one lookup of
+# also shares one resolution cache, so the sweep costs one lookup of
 # the allow-list host rather than one per repository.
 #
 # No cooldown applies to these pins. Every repository in scope sets a
@@ -50,18 +51,22 @@
 # that run installs unlocked, by design, since the lock cannot hold a
 # release nobody has adopted yet. The schedule always runs the lock.
 #
-# The schedule sweeps the *-workflows family plus central-publish-action.
-# The family hosts the reusable build workflows consumers actually run,
-# where a missing endpoint breaks real builds. central-publish-action
-# pins the list in block mode and its jobs reach a publishing host, so
-# an endpoint the central list gains but its pin misses blocks a
-# required check there. Standard GitHub plumbing elsewhere in the
-# organisation touches a small, stable endpoint set, so a pin several
-# versions behind has little practical effect and weekly pull requests
-# against it would be review noise. A manual run serves the other
-# case: name repositories in 'repo' and the sweep covers those and no
-# others, inside the default scope or not, or give 'extra-include'
-# globs to widen the default scope for one run.
+# The schedule sweeps every repository discovery returns for the
+# organisation: the .github/scan-scope.json policy, less the
+# ALLOW_LIST_BUMP_EXCLUDE globs. It once covered only the *-workflows
+# family and central-publish-action, on the view that a stale pin
+# elsewhere did little harm. That stopped holding when repositories
+# outside the family whose test jobs install packages with apt sat on
+# a release of the list that predates the package mirror endpoint, and
+# a build broke for want of it. A repository with no pins costs one
+# clone and nothing more. The ALLOW_LIST_BUMP_INCLUDE variable, unset
+# by default, narrows the standing scope to the repositories its globs
+# match, so a maintainer can stage or restrict the sweep without a
+# pull request. A manual run serves the other case: name repositories
+# in 'repo' and the sweep covers those and no others, inside the
+# standing scope or not, or give 'extra-include' globs to add to the
+# variable for one run (with the variable unset, they narrow the run
+# to what they match).
 #
 # Two properties of the pull requests it raises are deliberate:
 #
@@ -98,12 +103,12 @@ on:
         default: ''
       repo:
         # yamllint disable-line rule:line-length
-        description: 'Sweep these repositories and no others (names only; commas, spaces or newlines); blank sweeps the *-workflows family plus central-publish-action'
+        description: 'Sweep these repositories and no others (names only; commas, spaces or newlines); blank sweeps the standing scope: every repository in scope, or those vars.ALLOW_LIST_BUMP_INCLUDE matches'
         required: false
         default: ''
       extra-include:
         # yamllint disable-line rule:line-length
-        description: 'Include globs added to *-workflows and central-publish-action, or applied alone when repo names repositories (commas, spaces or newlines)'
+        description: 'Include globs (commas, spaces or newlines): added to vars.ALLOW_LIST_BUMP_INCLUDE when set; otherwise, or when repo names repositories, they restrict the run to what they match'
         required: false
         default: ''
       dry-run:
@@ -154,18 +159,24 @@ jobs:
     with:
       org: '${{ inputs.org || github.repository_owner }}'
       only-repo: '${{ inputs.repo }}'
-      # The schedule, and a dispatch naming no repository, sweep the
-      # critical tier, widened by any extra include. A dispatch that
-      # names repositories sweeps those and no others: discovery
-      # drops the default include once the names are split, so a
-      # repository outside the family can be named on its own, and
-      # only an include the operator supplies narrows the named set.
-      # Discovery makes that decision rather than an expression here,
-      # which would read a value holding only separators as a name,
-      # drop the family, and sweep the whole organisation. The exclude
+      # The standing scope comes from ALLOW_LIST_BUMP_INCLUDE, unset by
+      # default. Discovery treats a blank default include as no
+      # include list at all, so the schedule, and a dispatch naming no
+      # repository, sweep every repository the scan toggles and the
+      # exclude globs allow; set, the variable narrows that to the
+      # repositories its globs match. Any include pattern turns the
+      # include list into an allow-list, so an extra include adds to
+      # the variable when it is set and narrows the run on its own
+      # when it is not. A dispatch that names repositories sweeps
+      # those and no others: discovery drops the default include once
+      # the names are split, so a repository outside the variable can
+      # be named on its own, and only an include the operator supplies
+      # narrows the named set. Discovery makes that decision rather
+      # than an expression here, which would read a value holding only
+      # separators as a name and drop the standing scope. The exclude
       # list still applies to every run, and discovery warns about
       # each named repository it removes.
-      default-include: '*-workflows, central-publish-action'
+      default-include: '${{ vars.ALLOW_LIST_BUMP_INCLUDE }}'
       extra-include: '${{ inputs.extra-include }}'
       extra-exclude: '${{ vars.ALLOW_LIST_BUMP_EXCLUDE }}'
     secrets:
@@ -186,7 +197,16 @@ jobs:
       || github.repository_owner == 'lfreleng-actions')
       && needs.discover.outputs.count != '0' }}
     runs-on: 'ubuntu-latest'
-    timeout-minutes: 30
+    # The live run of 3 December 2026 swept 17 repositories and raised
+    # 13 pull requests in 5 minutes 7 seconds, about ten seconds for
+    # each pull request. Across the organisation 117 repositories held
+    # a stale pin at the time, and after each .github release every
+    # repository that pins the list gets a pull request, so raising
+    # them alone takes about 20 minutes before the clone and the linter
+    # count. The bot's installation token lasts one hour, not ninety
+    # minutes, so it is minted after the clone and the linter, right
+    # before the writes, and only the writes spend its lifetime.
+    timeout-minutes: 90
     # Run in a dedicated environment so execution and the bot's private
     # key can be gated by environment protection rules (satisfies
     # zizmor's secrets-outside-env).
@@ -282,59 +302,6 @@ jobs:
               exit 1
             fi
           fi
-
-      # Pull requests come from the sweep's own bot so that a maintainer
-      # can review and merge them. An App token also lets the required
-      # checks run on the pull requests it opens, which the ephemeral
-      # GITHUB_TOKEN deliberately suppresses. The App is the sweep's
-      # alone because it holds Workflows: write, which the general
-      # organisation bot must not: its key would otherwise reach every
-      # repository that holds that bot's key.
-      - name: 'Mint bot token'
-        id: 'token'
-        if: "!inputs.dry-run"
-        # yamllint disable-line rule:line-length
-        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc  # v3.4.0
-        with:
-          client-id: '${{ vars.ALLOW_LIST_BOT_CLIENT_ID }}'
-          private-key: '${{ secrets.ALLOW_LIST_BOT_PRIVATE_KEY }}'
-          owner: '${{ needs.discover.outputs.org }}'
-          # Scoped to the repositories actually being swept, so the token
-          # cannot reach anything discovery ruled out of scope.
-          # yamllint disable-line rule:line-length
-          repositories: "${{ join(fromJson(needs.discover.outputs.matrix).*.repo, ',') }}"
-          # Narrow the installation's blanket permissions to what the
-          # sweep needs. 'workflows' is required in its own right: every
-          # file this rewrites lives under .github/workflows. Nothing
-          # here needs read access to anything else, because the linter
-          # does its lookups with the ephemeral token instead.
-          permission-contents: 'write'
-          permission-pull-requests: 'write'
-          permission-workflows: 'write'
-
-      - name: 'Resolve bot identity'
-        id: 'identity'
-        if: "!inputs.dry-run"
-        shell: bash
-        env:
-          # A public user lookup, so the ephemeral token serves. Keeping
-          # the bot's token to the step that writes leaves one place
-          # where it is used and one place to reason about.
-          GH_TOKEN: '${{ secrets.GITHUB_TOKEN }}'
-          SLUG: '${{ steps.token.outputs.app-slug }}'
-        run: |
-          # Resolve bot identity
-          # A DCO sign-off is mandatory across the organisation and must
-          # name the commit author. Commits made through the API are
-          # authored by the App's bot user, whose address derives from
-          # its numeric id, so look that up rather than carrying a magic
-          # number that would rot silently if the App were replaced.
-          set -euo pipefail
-          login="${SLUG}[bot]"
-          id="$(gh api "/users/${login}" --jq '.id')"
-          author="${login} <${id}+${login}@users.noreply.github.com>"
-          echo "Commits will be authored by ${author}"
-          echo "author=${author}" >> "$GITHUB_OUTPUT"
 
       - name: 'Clone repositories under sweep'
         shell: bash
@@ -505,6 +472,66 @@ jobs:
                    + " resolve: "
                    + ((.results.allow_list.unresolved | keys)
                       | join(", "))' report.json
+
+      # Pull requests come from the sweep's own bot so that a maintainer
+      # can review and merge them. An App token also lets the required
+      # checks run on the pull requests it opens, which the ephemeral
+      # GITHUB_TOKEN deliberately suppresses. The App is the sweep's
+      # alone because it holds Workflows: write, which the general
+      # organisation bot must not: its key would otherwise reach every
+      # repository that holds that bot's key.
+      #
+      # An installation token expires an hour after it is minted and
+      # this job may run for ninety minutes, so the token comes into
+      # being here, after the clone and the linter, rather than at the
+      # start of the job. The writes alone then spend its hour: about
+      # ten seconds for each pull request, some 20 minutes for a sweep
+      # of the whole organisation.
+      - name: 'Mint bot token'
+        id: 'token'
+        if: "!inputs.dry-run"
+        # yamllint disable-line rule:line-length
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc  # v3.4.0
+        with:
+          client-id: '${{ vars.ALLOW_LIST_BOT_CLIENT_ID }}'
+          private-key: '${{ secrets.ALLOW_LIST_BOT_PRIVATE_KEY }}'
+          owner: '${{ needs.discover.outputs.org }}'
+          # Scoped to the repositories actually being swept, so the token
+          # cannot reach anything discovery ruled out of scope.
+          # yamllint disable-line rule:line-length
+          repositories: "${{ join(fromJson(needs.discover.outputs.matrix).*.repo, ',') }}"
+          # Narrow the installation's blanket permissions to what the
+          # sweep needs. 'workflows' is required in its own right: every
+          # file this rewrites lives under .github/workflows. Nothing
+          # here needs read access to anything else, because the linter
+          # does its lookups with the ephemeral token instead.
+          permission-contents: 'write'
+          permission-pull-requests: 'write'
+          permission-workflows: 'write'
+
+      - name: 'Resolve bot identity'
+        id: 'identity'
+        if: "!inputs.dry-run"
+        shell: bash
+        env:
+          # A public user lookup, so the ephemeral token serves. Keeping
+          # the bot's token to the step that writes leaves one place
+          # where it is used and one place to reason about.
+          GH_TOKEN: '${{ secrets.GITHUB_TOKEN }}'
+          SLUG: '${{ steps.token.outputs.app-slug }}'
+        run: |
+          # Resolve bot identity
+          # A DCO sign-off is mandatory across the organisation and must
+          # name the commit author. Commits made through the API are
+          # authored by the App's bot user, whose address derives from
+          # its numeric id, so look that up rather than carrying a magic
+          # number that would rot silently if the App were replaced.
+          set -euo pipefail
+          login="${SLUG}[bot]"
+          id="$(gh api "/users/${login}" --jq '.id')"
+          author="${login} <${id}+${login}@users.noreply.github.com>"
+          echo "Commits will be authored by ${author}"
+          echo "author=${author}" >> "$GITHUB_OUTPUT"
 
       - name: 'Raise pull requests'
         id: 'sweep'
@@ -946,7 +973,7 @@ jobs:
               #
               # File contents travel through files, never through the
               # command line. Linux caps a single argument at 128 KiB,
-              # and a reusable workflow in this family runs to 134 KiB
+              # and one *-workflows reusable workflow runs to 134 KiB
               # once base64-encoded, so an --arg carrying it fails with
               # "Argument list too long" before jq starts; the whole
               # payload for one repository reaches 350 KiB. The first
@@ -1351,7 +1378,7 @@ jobs:
               - type: "section"
                 text:
                   type: "mrkdwn"
-                  text: "The weekly harden-runner allow-list sweep failed. Pins across the *-workflows family and central-publish-action may be stale until it re-runs successfully."
+                  text: "The weekly harden-runner allow-list sweep failed. Pins across the organisation's repositories may be stale until it re-runs successfully."
               - type: "context"
                 elements:
                   - type: "mrkdwn"
