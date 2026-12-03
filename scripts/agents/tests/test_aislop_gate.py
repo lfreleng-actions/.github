@@ -205,7 +205,6 @@ def test_aislop_runs_with_telemetry_off(
     assert stub.env().get("AISLOP_NO_TELEMETRY") == "1"
 
 
-@pytest.mark.xfail(strict=True, reason="the gate does not select project Ruff")
 @pytest.mark.parametrize("mode", ["--staged", "--changes"])
 def test_project_ruff_is_selected_where_aislop_has_the_switch(
     run_script: Callable[..., Outcome],
@@ -226,7 +225,6 @@ def test_project_ruff_is_selected_where_aislop_has_the_switch(
     assert stub.argv()[1:] == ["ci", mode, "--ruff", "project"]
 
 
-@pytest.mark.xfail(strict=True, reason="the gate does not select project Ruff")
 def test_project_ruff_follows_the_merge_base(
     run_script: Callable[..., Outcome],
     git_repo: GitRepo,
@@ -251,7 +249,6 @@ def test_project_ruff_follows_the_merge_base(
     ]
 
 
-@pytest.mark.xfail(strict=True, reason="the gate does not ask aislop for its switch")
 def test_switch_probe_runs_with_telemetry_off(
     run_script: Callable[..., Outcome],
     staged_markdown: GitRepo,
