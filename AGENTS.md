@@ -35,8 +35,8 @@ else explains, and does not bind.
 | Amending in Gerrit   | Preserve the original `Change-Id` (§6.7)          |
 | Hook runner          | `prek`, not `pre-commit`                          |
 | AI slop gate         | `scripts/agents/aislop-gate.sh <base-ref>` (§9.1) |
-| Action pins          | Commit SHA for remote `uses:` (§4.4)              |
-| Workflow audit       | Zizmor, `auditor` persona, zero findings (§4.5)   |
+| Action pins          | Tagged release commit SHA for `uses:` (§4.4)      |
+| Workflow audit       | Zizmor online, `auditor`, zero findings (§4.5)    |
 | PR title             | Must equal commit subject (single commit)         |
 | Copilot review       | `gh copilot-review --wait`; cap 10 rounds (§11.4) |
 | PR finished          | Clean Copilot review of the head commit (§11.5)   |
@@ -145,6 +145,28 @@ another repository:
 - Agents MUST NOT use floating references (`v3`, `v4`, `@main`).
 - Agents MUST NOT use **tag object** SHAs. An annotated tag such as
   `refs/tags/v0.4.0` resolves to a tag object, not the commit.
+- The commit MUST be one a **published release tag** points at, and
+  the line MUST carry that tag as a comment (`@<sha>  # v1.2.3`). A
+  correct but untagged commit, such as a merge commit or a branch
+  tip, fails Zizmor's `stale-action-refs` audit, and with it the
+  organisation's required workflow-audit gate. This applies equally
+  to an action in the same repository referenced by its full path
+  (`uses: owner/repo/path@<sha>`).
+- Resolve the commit from the tag rather than copying a SHA from a
+  pull request or a branch:
+
+  ```bash
+  git ls-remote https://github.com/OWNER/REPO \
+    'refs/tags/v1.2.3' 'refs/tags/v1.2.3^{}'
+  ```
+
+  When the `^{}` line is present the tag is annotated, and that line
+  holds the commit to pin. Otherwise the single line is the commit.
+- When the change you need is merged but not yet in a release, do not
+  pin the merge commit and do not suppress the audit. Stop and ask a
+  maintainer to publish a release. An automated pipeline names the
+  missing release in an `INFO` banner at the top of the PR
+  description (§11.6) and leaves the pin for a later round.
 
 Local references such as `uses: './.github/workflows/x.yaml'` take no
 `@ref` and are exempt: they resolve inside the calling commit.
@@ -160,6 +182,26 @@ is wired, and never an exact SHA or version.
 Before pushing any workflow change, agents MUST run a local
 [Zizmor](https://github.com/zizmorcore/zizmor) audit with the `auditor`
 persona and MUST see zero findings.
+
+The audit MUST run in Zizmor's **online** mode, which is how the
+organisation's required gate runs it. Several audits need the GitHub
+API and are skipped without a word in offline mode: among them
+`stale-action-refs`, which enforces the tagged-release rule of §4.4.
+Zizmor runs its online audits when `GH_TOKEN`, `GITHUB_TOKEN` or
+`ZIZMOR_GITHUB_TOKEN` is set and none of `--offline`, `ZIZMOR_OFFLINE`,
+`--no-online-audits` or `ZIZMOR_NO_ONLINE_AUDITS` is. The last two
+skip only the online audits, so a run with a token set can still be a
+false clean:
+
+```bash
+GH_TOKEN="$(gh auth token)" zizmor --persona auditor .github/workflows
+```
+
+An offline run is not evidence of zero findings. When no token is
+available, for example in a sandboxed agent session, run the offline
+audit anyway, then say in the PR description that the online audits
+did not run, and check every new or changed pin against §4.4 by
+hand. Never report an offline result as a clean audit.
 
 ## 5. Making Code Changes
 
