@@ -1241,7 +1241,10 @@ Every Monday, `allow-list-bump.yaml` enumerates the in-scope
 repositories, clones them side by side, runs [`gha-workflow-linter`][linter]
 once across the whole set with `--multi-repo --allow-list update`, and
 opens a pull request wherever a pin moved. A Slack digest links every
-pull request; a run outside `lfreleng-actions` never sends it (see
+pull request, spread across up to ten message sections to stay within
+Slack's limits; when the list needs more, the digest gives the number
+of repositories it leaves out. The run's job summary always lists
+them all. A run outside `lfreleng-actions` never sends the digest (see
 [Slack Setup](#slack-setup)).
 
 One sweep rather than a job per repository: a single hardened runner,

@@ -1182,7 +1182,20 @@ jobs:
           retired=0
           blocked=0
           deferred=0
-          lines=''
+          # One entry per repository, kept twice: as Slack mrkdwn for
+          # the message and as Markdown for the job summary.
+          lines=()
+          md=()
+          add_line() {
+            local repo="$1" url="$2" detail="$3"
+            if [ -n "${url}" ]; then
+              lines+=("• <${url}|${repo}> ${detail}")
+              md+=("- [${repo}](${url}) ${detail}")
+            else
+              lines+=("• ${repo} ${detail}")
+              md+=("- ${repo} ${detail}")
+            fi
+          }
           while IFS=$'\x1f' read -r repo version url status fixed; do
             if [ "${status}" = 'blocked' ] \
                || [ "${status}" = 'deferred' ]; then
@@ -1200,10 +1213,10 @@ jobs:
                 why='deferred; the default branch moved mid-sweep'
               fi
               if [ -n "${url}" ]; then
-                lines="${lines}• <${url}|${repo}> — open; ${why}\\n"
+                add_line "${repo}" "${url}" "— open; ${why}"
                 opened=$((opened + 1))
               else
-                lines="${lines}• ${repo} — ${why}\\n"
+                add_line "${repo}" '' "— ${why}"
               fi
               continue
             fi
@@ -1211,12 +1224,11 @@ jobs:
               continue
             fi
             if [ "${status}" = 'retired' ]; then
-              lines="${lines}• <${url}|${repo}> — retired; the pins need"
-              lines="${lines} no change\\n"
+              add_line "${repo}" "${url}" \
+                '— retired; the pins need no change'
               retired=$((retired + 1))
             else
-              lines="${lines}• <${url}|${repo}> → ${version}"
-              lines="${lines} (${fixed} pin(s))\\n"
+              add_line "${repo}" "${url}" "→ ${version} (${fixed} pin(s))"
               opened=$((opened + 1))
             fi
           done < <(jq -r '.[]
@@ -1257,13 +1269,75 @@ jobs:
             summary="${summary} :warning: Some repositories failed;"
             summary="${summary} see the run for detail."
           fi
-          [ -z "${lines}" ] && lines='_No pull requests were raised._'
+          if [ "${#lines[@]}" -eq 0 ]; then
+            lines=('_No pull requests were raised._')
+            md=('_No pull requests were raised._')
+          fi
+
+          # The run page the message links to always holds the whole
+          # list, however much of it the message has room for.
+          {
+            echo '## 🔗 Harden-runner allow-list sweep'
+            echo
+            echo "${summary}"
+            echo
+            printf '%s\n' "${md[@]}"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          # Slack rejects the whole message when a section's text
+          # exceeds 3,000 characters, which one line per repository
+          # reaches at about 20 repositories. Spread the list across
+          # consecutive sections, splitting between lines and keeping
+          # their order. Slack allows 50 blocks a message; the list
+          # takes at most ten, and when it needs more the tenth ends
+          # by saying how many repositories it leaves out. jq builds
+          # every block, so no value is escaped by hand.
+          blocks="$(printf '%s\n' "${lines[@]}" | jq -R -s -c \
+            --arg summary "${summary}" \
+            --arg run_url "${RUN_URL}" \
+            --argjson max 3000 \
+            --argjson sections 10 '
+            def section($text):
+              {type: "section", text: {type: "mrkdwn", text: $text}};
+            def note($n):
+              "_…and \($n) more \(if $n == 1 then "repository"
+                else "repositories" end); the run page lists them all._";
+            def fits: (join("\n") | length) <= $max;
+            def pack:
+              reduce .[] as $line ([];
+                if length > 0 and (.[-1] + [$line] | fits)
+                then .[length - 1] += [$line]
+                else . + [[$line]] end);
+            (split("\n") | map(select(length > 0))) as $lines
+            | ($lines | pack) as $packed
+            | (if ($packed | length) <= $sections then $packed
+               else
+                 ($packed[$sections - 1:] | add) as $rest
+                 | (reduce $rest[] as $line ({kept: [], done: false};
+                     if .done then .
+                     else (.kept + [$line]) as $try
+                       | if ($try + [note(($rest | length)
+                               - ($try | length))] | fits)
+                         then .kept = $try
+                         else .done = true end
+                     end) | .kept) as $kept
+                 | $packed[:$sections - 1]
+                   + [$kept + [note(($rest | length) - ($kept | length))]]
+               end) as $chunks
+            | [{type: "header",
+                text: {type: "plain_text",
+                       text: "🔗 Harden-runner allow-list sweep"}},
+               section($summary)]
+              + [$chunks[] | section(join("\n"))]
+              + [{type: "context",
+                  elements: [{type: "mrkdwn",
+                              text: "<\($run_url)|View workflow run>"}]}]
+            ')"
 
           {
             echo 'notify=true'
             echo "summary=${summary}"
-            echo "lines=${lines}"
-            echo "run_url=${RUN_URL}"
+            echo "blocks=${blocks}"
           } >> "$GITHUB_OUTPUT"
 
       - name: 'Check Slack configuration'
@@ -1309,27 +1383,13 @@ jobs:
           # default logs a warning and leaves the job green. On a
           # scheduled run the failure alert below then reports it.
           errors: true
+          # 'blocks' arrives as one line of JSON from the digest step,
+          # which the payload's YAML reads as a flow sequence.
           # yamllint disable rule:line-length
           payload: |
             channel: "${{ vars.SLACK_CHANNEL_ID }}"
             text: "🔗 Allow-list sweep: ${{ steps.digest.outputs.summary }}"
-            blocks:
-              - type: "header"
-                text:
-                  type: "plain_text"
-                  text: "🔗 Harden-runner allow-list sweep"
-              - type: "section"
-                text:
-                  type: "mrkdwn"
-                  text: "${{ steps.digest.outputs.summary }}"
-              - type: "section"
-                text:
-                  type: "mrkdwn"
-                  text: "${{ steps.digest.outputs.lines }}"
-              - type: "context"
-                elements:
-                  - type: "mrkdwn"
-                    text: "<${{ steps.digest.outputs.run_url }}|View workflow run>"
+            blocks: ${{ steps.digest.outputs.blocks }}
           # yamllint enable rule:line-length
 
   notify-failure:
