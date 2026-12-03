@@ -103,7 +103,10 @@ level. Each entry below says how the rest reach repositories.
   repositories in the organisation against the profile README and sends a
   Slack notification to `#releng-scm` when it finds new repositories
   that lack documentation or an explicit exclusion entry, or archived
-  repositories that the README still lists.
+  repositories that the README still lists. It also audits
+  [`llms.txt`](llms.txt) and reports links that no longer resolve,
+  catalogue categories without a link, and archived repositories it
+  still names.
 - **[`zizmor.yaml`](.github/workflows/zizmor.yaml)** — Organisation-wide
   static security audit of GitHub Actions workflows and composite actions
   using [zizmor](https://docs.zizmor.sh/). Runs on every pull request
@@ -1442,9 +1445,21 @@ The `repo-audit.yaml` workflow:
 4. Identifies active repositories the README does not document
 5. Identifies archived repositories the README still links, including
    any named in `excluded-repos.json`
-6. Posts a summary to the GitHub Actions job output
-7. Sends a Slack notification to `#releng-scm` for each kind of
+6. Audits `llms.txt` with
+   [`llms_audit.py`](.github/scripts/llms_audit.py): every link into
+   this repository must name an existing file and, in a Markdown file,
+   an existing heading; every catalogue category of the profile README
+   must have a link; and no archived repository may appear by name
+7. Posts a summary to the GitHub Actions job output
+8. Sends a Slack notification to `#releng-scm` for each kind of
    update that needs attention
+
+The `llms.txt` audit cannot judge prose: whether the phrase describing
+a category still fits that category's entries is for a maintainer to
+check. It reads headings written as plain text, emoji and inline code,
+and reports a link to a heading that uses other markup as missing. Run
+it from the repository root with
+`python3 .github/scripts/llms_audit.py`.
 
 The workflow requires:
 

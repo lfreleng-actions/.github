@@ -392,3 +392,54 @@ jobs:
                   - type: "mrkdwn"
                     text: "<${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}|View workflow run>"
           # yamllint enable rule:line-length
+
+      # Audit llms.txt after the notifications above, so a failure here
+      # cannot hold them back. The script reads the checkout and the
+      # archived list: it needs no token and no network.
+      - name: 'Audit llms.txt'
+        id: 'llms'
+        shell: bash
+        env:
+          ARCHIVED_REPOS: ${{ steps.fetch-repos.outputs.archived }}
+        run: |
+          # Audit llms.txt against the files it indexes
+          set -euo pipefail
+          python3 .github/scripts/llms_audit.py
+
+      - name: 'Send Slack notification (llms.txt findings)'
+        if: steps.llms.outputs.notify == 'true'
+        # yamllint disable-line rule:line-length
+        uses: slackapi/slack-github-action@0bc3581177d9a0f8d555e07689384b376528e8fa  # v4.1.0
+        with:
+          method: 'chat.postMessage'
+          token: "${{ secrets.SLACK_BOT_TOKEN }}"
+          # yamllint disable rule:line-length
+          payload: |
+            channel: "${{ vars.SLACK_CHANNEL_ID }}"
+            text: "📑 *Repository Audit: llms.txt findings (${{ steps.llms.outputs.count }})*"
+            blocks:
+              - type: "header"
+                text:
+                  type: "plain_text"
+                  text: "📑 lfreleng-actions Repository Audit"
+              - type: "section"
+                text:
+                  type: "mrkdwn"
+                  text: "`llms.txt` in the `.github` repository failed its weekly audit. Findings: *${{ steps.llms.outputs.count }}*"
+              - type: "section"
+                text:
+                  type: "mrkdwn"
+                  text: "```${{ steps.llms.outputs.slack_list }}```"
+              - type: "section"
+                text:
+                  type: "mrkdwn"
+                  text: "Each line names the file and line to correct in the <https://github.com/lfreleng-actions/.github|.github repository>: a link that no longer resolves, a catalogue category without a link, or an archived repository still named."
+              - type: "section"
+                text:
+                  type: "mrkdwn"
+                  text: "⚠️ `profile/README.md` and `llms.txt` have overlapping content: check *both* files and update them together. `llms.txt` describes each catalogue category in its own words, and no tool checks that wording."
+              - type: "context"
+                elements:
+                  - type: "mrkdwn"
+                    text: "<${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}|View workflow run>"
+          # yamllint enable rule:line-length
