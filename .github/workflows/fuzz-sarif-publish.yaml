@@ -43,6 +43,12 @@
 # signs which input reproduced each published result, so a fuzz job
 # that forges cached state cannot close another repository's alert.
 # See README.
+#
+# The schedule and the Slack failure alert run only under
+# lfreleng-actions (github.repository_owner, never the 'org' input). A
+# fork inherits the schedule but none of the credentials, so every job
+# skips a scheduled run there. A fork can still dispatch the workflow
+# to test a change, and that run posts nothing to Slack.
 
 name: 'Fuzz SARIF Publish 🐒'
 
@@ -95,6 +101,13 @@ jobs:
   # value is this job's output, which the repository job converts.
   check-inputs:
     name: 'Check dispatch inputs'
+    # Forks inherit the schedule but not the credentials, so a scheduled
+    # run executes only under lfreleng-actions; dispatch runs anywhere.
+    # Every job carries this guard: a skipped job does not stop one whose
+    # if: calls always().
+    if: >-
+      ${{ github.event_name != 'schedule'
+      || github.repository_owner == 'lfreleng-actions' }}
     runs-on: 'ubuntu-latest'
     timeout-minutes: 5
     permissions: {}
@@ -139,6 +152,9 @@ jobs:
       contents: read
     # Shared with the other publishers, so every scanner covers the
     # same repository selection.
+    if: >-
+      ${{ github.event_name != 'schedule'
+      || github.repository_owner == 'lfreleng-actions' }}
     uses: '$/.github/workflows/repo-discovery.yaml'
     with:
       org: '${{ inputs.org || github.repository_owner }}'
@@ -151,7 +167,10 @@ jobs:
   select:
     name: 'Find fuzz harnesses'
     needs: 'discover'
-    if: needs.discover.outputs.count != '0'
+    if: >-
+      ${{ (github.event_name != 'schedule'
+      || github.repository_owner == 'lfreleng-actions')
+      && needs.discover.outputs.count != '0' }}
     runs-on: 'ubuntu-latest'
     timeout-minutes: 60
     # The token reads repositories the anonymous git protocol may not
@@ -269,7 +288,10 @@ jobs:
       - 'check-inputs'
       - 'discover'
       - 'select'
-    if: needs.select.outputs.count != '0'
+    if: >-
+      ${{ (github.event_name != 'schedule'
+      || github.repository_owner == 'lfreleng-actions')
+      && needs.select.outputs.count != '0' }}
     permissions:
       contents: read
     strategy:
@@ -303,7 +325,11 @@ jobs:
       - 'discover'
       - 'select'
       - 'repository'
-    if: always() && needs.discover.outputs.count != '0'
+    if: >-
+      ${{ always()
+      && (github.event_name != 'schedule'
+      || github.repository_owner == 'lfreleng-actions')
+      && needs.discover.outputs.count != '0' }}
     runs-on: 'ubuntu-latest'
     timeout-minutes: 5
     permissions:
@@ -383,11 +409,12 @@ jobs:
       - 'repository'
       - 'summarise'
     # Alert #releng-scm when the scheduled organisation run breaks, as
-    # the aislop publisher does: scheduled runs only, and only when a
-    # needed job failed or was cancelled.
+    # the aislop publisher does: scheduled runs under lfreleng-actions
+    # only, and only when a needed job failed or was cancelled.
     if: >-
       ${{ always()
       && github.event_name == 'schedule'
+      && github.repository_owner == 'lfreleng-actions'
       && (contains(needs.*.result, 'failure')
       || contains(needs.*.result, 'cancelled')) }}
     runs-on: 'ubuntu-latest'

@@ -2,6 +2,16 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 The Linux Foundation
 
+# Weekly audit of the organisation profile README and llms.txt
+# against the organisation's repositories, with Slack alerts to
+# #releng-scm.
+#
+# The schedule and the Slack alerts run only under lfreleng-actions
+# (github.repository_owner). A fork inherits the schedule but none of
+# the credentials, so the job skips a scheduled run there. A fork can
+# still dispatch the audit to test a change; that run skips every Slack
+# step and says so in its step summary.
+
 name: 'Repository Audit'
 
 # yamllint disable-line rule:truthy
@@ -33,6 +43,9 @@ concurrency:
 jobs:
   repo-audit:
     name: 'Audit Profile README Repository Entries'
+    if: >-
+      ${{ github.event_name != 'schedule'
+      || github.repository_owner == 'lfreleng-actions' }}
     # Run this job in a dedicated environment so its execution and any
     # environment-scoped secrets can be gated by environment protection
     # rules (satisfies zizmor's secrets-outside-env).
@@ -339,9 +352,15 @@ jobs:
       # it, and 'errors: true' fails the step when Slack rejects the
       # post: the action's default logs a warning and leaves the run
       # green. '!cancelled()' rather than 'always()', so a cancelled or
-      # timed-out run posts nothing further.
+      # timed-out run posts nothing further. Each also requires the
+      # lfreleng-actions owner, so a fork's test run never reaches the
+      # channel; a step skipped that way is not a failure, and the last
+      # step of the job records the skip.
       - name: 'Send Slack notification (undocumented repositories)'
-        if: ${{ !cancelled() && steps.compare.outputs.notify == 'true' }}
+        if: >-
+          ${{ !cancelled()
+          && github.repository_owner == 'lfreleng-actions'
+          && steps.compare.outputs.notify == 'true' }}
         # yamllint disable-line rule:line-length
         uses: slackapi/slack-github-action@0bc3581177d9a0f8d555e07689384b376528e8fa  # v4.1.0
         with:
@@ -380,7 +399,10 @@ jobs:
           # yamllint enable rule:line-length
 
       - name: 'Send Slack notification (archived repositories listed)'
-        if: ${{ !cancelled() && steps.compare.outputs.stale_notify == 'true' }}
+        if: >-
+          ${{ !cancelled()
+          && github.repository_owner == 'lfreleng-actions'
+          && steps.compare.outputs.stale_notify == 'true' }}
         # yamllint disable-line rule:line-length
         uses: slackapi/slack-github-action@0bc3581177d9a0f8d555e07689384b376528e8fa  # v4.1.0
         with:
@@ -435,7 +457,10 @@ jobs:
           python3 .github/scripts/llms_audit.py
 
       - name: 'Send Slack notification (llms.txt findings)'
-        if: ${{ !cancelled() && steps.llms.outputs.notify == 'true' }}
+        if: >-
+          ${{ !cancelled()
+          && github.repository_owner == 'lfreleng-actions'
+          && steps.llms.outputs.notify == 'true' }}
         # yamllint disable-line rule:line-length
         uses: slackapi/slack-github-action@0bc3581177d9a0f8d555e07689384b376528e8fa  # v4.1.0
         with:
@@ -472,3 +497,15 @@ jobs:
                   - type: "mrkdwn"
                     text: "<${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}|View workflow run>"
           # yamllint enable rule:line-length
+
+      - name: 'Note skipped Slack notifications'
+        if: ${{ !cancelled() && github.repository_owner != 'lfreleng-actions' }}
+        shell: bash
+        env:
+          REPOSITORY_OWNER: '${{ github.repository_owner }}'
+        run: |
+          # Note skipped Slack notifications
+          msg="ℹ️ Slack notifications skipped: repository owner"
+          msg+=" ${REPOSITORY_OWNER} is not lfreleng-actions"
+          echo "::notice::${msg}"
+          echo "${msg}" >> "$GITHUB_STEP_SUMMARY"

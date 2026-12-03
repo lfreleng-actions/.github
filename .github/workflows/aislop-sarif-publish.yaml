@@ -50,6 +50,12 @@
 # The target organisation defaults to the org this workflow runs in
 # (github.repository_owner); a workflow_dispatch 'org' input scans a
 # different organisation instead. See README.
+#
+# The schedule and the Slack failure alert run only under
+# lfreleng-actions (github.repository_owner, never the 'org' input). A
+# fork inherits the schedule but none of the credentials, so every job
+# skips a scheduled run there. A fork can still dispatch the workflow
+# to test a change, and that run posts nothing to Slack.
 
 name: 'AI Slop SARIF Publish 🧹'
 
@@ -95,6 +101,11 @@ jobs:
     name: 'Discover repositories'
     permissions:
       contents: read
+    # Forks inherit the schedule but not the credentials, so a scheduled
+    # run executes only under lfreleng-actions; dispatch runs anywhere.
+    if: >-
+      ${{ github.event_name != 'schedule'
+      || github.repository_owner == 'lfreleng-actions' }}
     uses: '$/.github/workflows/repo-discovery.yaml'
     with:
       org: '${{ inputs.org || github.repository_owner }}'
@@ -107,7 +118,10 @@ jobs:
   publish:
     name: 'Publish SARIF (${{ matrix.repo }})'
     needs: 'discover'
-    if: needs.discover.outputs.count != '0'
+    if: >-
+      ${{ (github.event_name != 'schedule'
+      || github.repository_owner == 'lfreleng-actions')
+      && needs.discover.outputs.count != '0' }}
     runs-on: 'ubuntu-latest'
     timeout-minutes: 15
     # Run this job in a dedicated environment so its execution and any
@@ -382,7 +396,13 @@ jobs:
       - 'publish'
     # Render the ranked table even when individual repositories failed
     # to publish; partial data still shows where to focus attention.
-    if: always() && needs.discover.outputs.count != '0'
+    # always() runs this job even when discover was skipped, so it
+    # carries the owner guard itself.
+    if: >-
+      ${{ always()
+      && (github.event_name != 'schedule'
+      || github.repository_owner == 'lfreleng-actions')
+      && needs.discover.outputs.count != '0' }}
     runs-on: 'ubuntu-latest'
     timeout-minutes: 5
     permissions: {}
@@ -467,12 +487,14 @@ jobs:
       - 'aggregate'
     # Alert #releng-scm when the scheduled organisation scan breaks so a
     # silent daily failure does not go unnoticed. Restricted to the
-    # scheduled trigger (manual dispatch runs are watched interactively)
+    # scheduled trigger under lfreleng-actions (manual dispatch runs are
+    # watched interactively, and a fork must never post to the channel)
     # and fires only when a needed job failed or was cancelled. always()
     # is required so this job still evaluates after an upstream failure.
     if: >-
       ${{ always()
       && github.event_name == 'schedule'
+      && github.repository_owner == 'lfreleng-actions'
       && (contains(needs.*.result, 'failure')
       || contains(needs.*.result, 'cancelled')) }}
     runs-on: 'ubuntu-latest'
