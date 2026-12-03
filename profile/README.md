@@ -213,7 +213,6 @@ with signed tags and provenance attestations.
 | Tool                            | Description                                                                |
 | ------------------------------- | -------------------------------------------------------------------------- |
 | [project-reporting-tool]        | Comprehensive multi-repository analysis tool for Linux Foundation projects |
-| [project-reporting-artifacts]   | Generated reports and data artefacts from the Project Reporting Tool       |
 | [github-network-audit]          | Build harden-runner egress allowlists from StepSecurity endpoint data      |
 | [github-security-report-action] | Security and quality reporting across GitHub organisations                 |
 | [github-statistics-action]      | Extract raw data and generate graphs from GitHub data                      |
@@ -547,7 +546,6 @@ to all repositories unless otherwise stated.
 
 <!-- Reporting Tools -->
 [project-reporting-tool]: https://github.com/lfreleng-actions/project-reporting-tool
-[project-reporting-artifacts]: https://github.com/lfreleng-actions/project-reporting-artifacts
 [github-network-audit]: https://github.com/lfreleng-actions/github-network-audit
 [github-security-report-action]: https://github.com/lfreleng-actions/github-security-report-action
 [github-statistics-action]: https://github.com/lfreleng-actions/github-statistics-action

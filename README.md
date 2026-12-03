@@ -1481,7 +1481,7 @@ The `excluded-repos.json` file contains a JSON object with an
 `excluded` array of repository names (not full paths) to skip
 during the audit. Typical exclusions include:
 
-- Forks of upstream actions (e.g. `gh-action-pypi-publish`)
+- Forks of upstream actions
 - Repositories still at the template/placeholder stage
 - Backup or archive directories
 
