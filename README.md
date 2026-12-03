@@ -1455,7 +1455,8 @@ The `repo-audit.yaml` workflow:
    must have a link; and no archived repository may appear by name
 7. Posts a summary to the GitHub Actions job output
 8. Sends a Slack notification to `#releng-scm` for each kind of
-   update that needs attention
+   update that needs attention. Slack rejecting one fails the run,
+   and the others still go out
 
 The `llms.txt` audit cannot judge prose: whether the phrase describing
 a category still fits that category's entries is for a maintainer to
