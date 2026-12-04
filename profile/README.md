@@ -285,14 +285,14 @@ verify the actions and workflows in this organisation:
 
 <!-- markdownlint-disable MD013 -->
 
-| Repository                   | Purpose                                                                                                |
-| ---------------------------- | ------------------------------------------------------------------------------------------------------ |
-| [actions-template]           | Template repository for creating new GitHub Actions                                                    |
-| [workflows-template]         | Template repository for creating reusable workflow repositories                                        |
-| [bots-template]              | Template repository for creating Copilot-driven GitHub bots                                            |
-| [.github]                    | Organisation-wide configuration (default community health files, shared release-drafter configuration) |
-| [publishing-action-standard] | Contract, conformance tests and alignment guidance for publishing actions                              |
-| [prek-hook-bundles]          | Signed, prebuilt prek hook environments for linting across the organisation                            |
+| Repository                   | Purpose                                                                     |
+| ---------------------------- | --------------------------------------------------------------------------- |
+| [actions-template]           | Template repository for creating new GitHub Actions                         |
+| [workflows-template]         | Template repository for creating reusable workflow repositories             |
+| [bots-template]              | Template repository for creating Copilot-driven GitHub bots                 |
+| [.github]                    | Mandated workflows, global configurations, policies, settings               |
+| [publishing-action-standard] | Contract, conformance tests and alignment guidance for publishing actions   |
+| [prek-hook-bundles]          | Signed, prebuilt prek hook environments for linting across the organisation |
 
 <!-- markdownlint-enable MD013 -->
 
