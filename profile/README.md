@@ -293,7 +293,6 @@ verify the actions and workflows in this organisation:
 | [.github]                    | Organisation-wide configuration (default community health files, shared release-drafter configuration) |
 | [publishing-action-standard] | Contract, conformance tests and alignment guidance for publishing actions                              |
 | [prek-hook-bundles]          | Signed, prebuilt prek hook environments for linting across the organisation                            |
-| [releng-reusable-workflows]  | Shared/common workflows leveraging these actions (hosted in the [lfit](https://github.com/lfit) org)   |
 
 <!-- markdownlint-enable MD013 -->
 
@@ -584,7 +583,6 @@ to all repositories unless otherwise stated.
 [.github]: https://github.com/lfreleng-actions/.github
 [publishing-action-standard]: https://github.com/lfreleng-actions/publishing-action-standard
 [prek-hook-bundles]: https://github.com/lfreleng-actions/prek-hook-bundles
-[releng-reusable-workflows]: https://github.com/lfit/releng-reusable-workflows
 
 <!-- Tools -->
 [dependamerge]: https://github.com/lfreleng-actions/dependamerge

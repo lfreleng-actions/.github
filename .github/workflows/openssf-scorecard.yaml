@@ -30,8 +30,7 @@ jobs:
     if: >-
       ${{ github.event_name != 'schedule'
       || github.repository_owner == 'lfreleng-actions' }}
-    # Migrated from lfit/releng-reusable-workflows, which is retiring,
-    # to the security lane in lfreleng-actions/security-workflows.
+    # Calls the security lane in lfreleng-actions/security-workflows.
     #
     # Every input is optional and the defaults reproduce the previous
     # behaviour: publish_results and upload_sarif are both true, so the
