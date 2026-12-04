@@ -84,8 +84,8 @@ level. Each entry below says how the rest reach repositories.
 - **[`allow-list-bump.yaml`](.github/workflows/allow-list-bump.yaml)** —
   A scheduled (Monday 05:00 UTC) sweep that bumps stale
   `step-security/harden-runner` egress allow-list pins across the
-  `*-workflows` family plus `central-publish-action` and opens a pull
-  request per repository, authored by the organisation's bot. These
+  organisation's repositories and opens a pull request per repository,
+  authored by the organisation's bot. These
   pins are values of `config:` and `default:` keys rather than `uses:`
   references, so Dependabot cannot see them and they drift. See
   [Allow-list bump sweep](#allow-list-bump-sweep) below for setup.
@@ -1207,17 +1207,18 @@ lists before matching.
 A caller with a standing scope of its own passes it as
 `default-include`: the same glob syntax, which discovery applies when
 the run names no repository and drops when it names one, so a named
-repository outside that scope is still swept. The allow-list bump
-sweep uses it for the `*-workflows` family plus
-`central-publish-action`. Discovery makes the decision after splitting
-the names, so input consisting of separators counts as naming nothing
-and keeps the default, rather than lifting it and widening the run to
-the whole organisation.
+repository outside that scope is still swept. A blank
+`default-include` adds no pattern, so the run keeps every repository
+the scan toggles and exclude globs allow. The allow-list bump sweep
+passes its `ALLOW_LIST_BUMP_INCLUDE` variable here, which is unset by
+default. Discovery makes the decision after splitting the names, so
+input consisting of separators counts as naming nothing and keeps the
+default, rather than lifting it and widening the run.
 
 ### Allow-list bump sweep
 
-The workflow-repo family pins the `step-security/harden-runner` egress
-allow-list with a custom `uses:`-style coordinate consumed by
+Repositories across the organisation pin the `step-security/harden-runner`
+egress allow-list with a custom `uses:`-style coordinate consumed by
 [`harden-runner-block-action`][hrba]:
 
 [hrba]: https://github.com/lfreleng-actions/harden-runner-block-action
@@ -1240,57 +1241,72 @@ Every Monday, `allow-list-bump.yaml` enumerates the in-scope
 repositories, clones them side by side, runs [`gha-workflow-linter`][linter]
 once across the whole set with `--multi-repo --allow-list update`, and
 opens a pull request wherever a pin moved. A Slack digest links every
-pull request; a run outside `lfreleng-actions` never sends it (see
+pull request, spread across up to ten message sections to stay within
+Slack's limits; when the list needs more, the digest gives the number
+of repositories it leaves out. The run's job summary always lists
+them all. A run outside `lfreleng-actions` never sends the digest (see
 [Slack Setup](#slack-setup)).
 
 One sweep rather than a job per repository: a single hardened runner,
-one toolchain install and one linter process cover the whole family,
+one toolchain install and one linter process cover every repository,
 and the job that produces the digest also sends it, rather than
 passing it between jobs as artefacts. A multi-repository run also
-shares one resolution cache, so the family costs one lookup of the
+shares one resolution cache, so the sweep costs one lookup of the
 allow-list host rather than one per repository.
 
 [linter]: https://github.com/lfreleng-actions/gha-workflow-linter
 
 #### Scope
 
-The scheduled sweep covers the **`*-workflows` family** plus
-**`central-publish-action`**, and nothing else. The family hosts the
-reusable build workflows consumers run, where a missing endpoint breaks
-real builds in downstream projects. `central-publish-action` pins the
-list in `block` mode and its jobs reach a publishing host
-(`central.sonatype.com`), so an endpoint the central list gains but its
-pin misses would fail a required status check there and block merges.
-Standard GitHub plumbing elsewhere in the organisation touches a small,
-stable endpoint set, so a pin some versions behind has little practical
-effect, and weekly pull requests against it would create review noise.
+The scheduled sweep covers **every repository discovery returns** for
+the organisation: the `.github/scan-scope.json` policy, less the
+`ALLOW_LIST_BUMP_EXCLUDE` globs. A repository with no pins costs one
+clone and nothing more. The sweep once covered the `*-workflows`
+family and `central-publish-action` alone, on the view that a stale pin
+elsewhere did little harm. That stopped holding when repositories
+outside the family whose test jobs install packages with `apt` sat on
+a release of the list that predates the package mirror endpoint, and a
+build broke for want of it. Dependabot cannot see these pins, so
+nothing but the sweep moves them.
+
+The optional `ALLOW_LIST_BUMP_INCLUDE` variable holds the standing
+scope as include globs, the pattern the SARIF publishers use. Unset,
+it leaves the sweep covering everything above; set, it narrows the
+sweep to the repositories its globs match, so a maintainer can stage
+or restrict the scope without a pull request.
 
 A manual run serves the other case: selective updates to repositories
 an operator names. The `repo` input takes repository names (commas,
 spaces or newlines; the
 [list-splitter-action](https://github.com/lfreleng-actions/list-splitter-action)
 in discovery validates and deduplicates them), and the sweep then
-covers those repositories and no others, inside the default scope or
+covers those repositories and no others, inside the standing scope or
 not. Discovery reports every name it cannot read before it fails, so a
-list with two typos needs one corrected re-run. To widen the default
-scope for one run instead, leave `repo` blank and supply
-`extra-include` globs. A manual run may also set `linter-version` to
-try a newer linter release on that run alone (see Behaviour). The
-`ALLOW_LIST_BUMP_EXCLUDE` variable removes repositories from every
-run, named or not, and discovery warns about each named repository it
-removes.
+list with two typos needs one corrected re-run. To adjust the scope
+for one run instead, leave `repo` blank and supply `extra-include`
+globs. Any include pattern turns the include list into an allow-list:
+with `ALLOW_LIST_BUMP_INCLUDE` set the globs add to it, and with it
+unset they narrow the run to the repositories they match. A manual
+run may also set `linter-version` to try a newer linter release on
+that run alone (see Behaviour). The `ALLOW_LIST_BUMP_EXCLUDE`
+variable removes repositories from every run, named or not, and
+discovery warns about each named repository it removes.
 
 #### Behaviour
 
-- Runs with `--action-calls report`, so each pull request carries a
-  diff confined to allow-list pins. Action version bumps belong to
-  Dependabot, and mixing them makes the change harder to review and
-  harder to revert.
+- Runs with `--action-calls off`, so the action-call check does not
+  run at all and each pull request carries a diff confined to
+  allow-list pins. Action version bumps belong to Dependabot, and
+  mixing them makes the change harder to review and harder to revert.
+  The sweep reads the allow-list section of the linter's report alone;
+  measured across 146 repositories with a cold cache, skipping the
+  check cut the linter's wall time from 8 min 29 s to 1 min 12 s and
+  left that section of every report unchanged.
 - The pinned reference and its version comment change, and nothing
   else: quoting style, spacing and comment position all survive.
 - Every pin moves to the newest release of its host, with no cooldown.
-  Each repository in the family sets a seven-day Dependabot cooldown
-  for its action calls, and the linter would apply it to these pins
+  Repositories in scope set a seven-day Dependabot cooldown for
+  their action calls, and the linter would apply it to these pins
   too, so the sweep passes `--cooldown 0`. The allow-list grows far
   more often than it shrinks, an addition grants an endpoint and takes
   nothing away, and each change passes review and the block-mode
@@ -1404,13 +1420,14 @@ removes.
 
 <!-- markdownlint-disable MD013 -->
 
-| Name                         | Kind                    | Purpose                                                                                                                   |
-| ---------------------------- | ----------------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| `ALLOW_LIST_BOT_CLIENT_ID`   | `production` variable   | Client ID of the `lf-releng-allow-list-bot` GitHub App, which serves this sweep alone                                     |
-| `ALLOW_LIST_BOT_PRIVATE_KEY` | `production` secret     | Private key (PEM) for that App. The sweep mints a short-lived installation token scoped to the repositories in the sweep  |
-| `ALLOW_LIST_BUMP_EXCLUDE`    | Variable                | Optional extra exclude globs                                                                                              |
-| `SLACK_BOT_TOKEN`            | Secret                  | Shared with the other scheduled workflows                                                                                 |
-| `SLACK_CHANNEL_ID`           | Variable                | Shared with the other scheduled workflows                                                                                 |
+| Name                         | Kind                  | Purpose                                                                                                                  |
+| ---------------------------- | --------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `ALLOW_LIST_BOT_CLIENT_ID`   | `production` variable | Client ID of the `lf-releng-allow-list-bot` GitHub App, which serves this sweep alone                                    |
+| `ALLOW_LIST_BOT_PRIVATE_KEY` | `production` secret   | Private key (PEM) for that App. The sweep mints a short-lived installation token scoped to the repositories in the sweep |
+| `ALLOW_LIST_BUMP_EXCLUDE`    | Variable              | Optional extra exclude globs                                                                                             |
+| `ALLOW_LIST_BUMP_INCLUDE`    | Variable              | Optional include globs that narrow the standing scope; unset sweeps every repository in scope                            |
+| `SLACK_BOT_TOKEN`            | Secret                | Shared with the other scheduled workflows                                                                                |
+| `SLACK_CHANNEL_ID`           | Variable              | Shared with the other scheduled workflows                                                                                |
 
 <!-- markdownlint-enable MD013 -->
 
@@ -1418,7 +1435,9 @@ The App needs write access to `contents`, `pull requests` and
 `workflows` on every repository the sweep covers, and nothing else.
 `workflows` matters in its own right: every file the sweep rewrites
 lives under `.github/workflows`. Minting the token fails outright when
-a repository in scope is missing from the installation.
+a repository in scope is missing from the installation. The token
+expires after an hour, less than the job's 90-minute timeout, so the
+sweep mints it after the clone and the linter, before the writes.
 
 The sweep has an App of its own because of that `workflows` grant. The
 organisation's general bot, `lf-releng-general-bot`, holds no such
@@ -1433,12 +1452,13 @@ the organisation variable without a word.
 The bot's token writes and does nothing else. Repository discovery and
 the linter's own lookups use the ephemeral `GITHUB_TOKEN`: listing an
 organisation's public repositories needs no more, and
-`.github/scan-scope.json` sets `scan_private` to false. The lookups read
-public release data right across GitHub — the allow-list host, and every
-organisation whose actions these workflows call — almost none of which
-lies inside the App's repository selection. A cold-cache sweep of the
-whole family measured 2 REST calls and 174 GraphQL points, against a
-limit of 1000 per hour for each.
+`.github/scan-scope.json` sets `scan_private` to false. With the
+action-call check off, the lookups read public release data for the
+hosts the allow-list pins name and nothing else, and a host need not
+lie inside the App's repository selection. A cold-cache sweep of 146
+repositories measured at most 83 REST calls and at most 5 GraphQL
+points, against a limit of 1000 per hour for each. These are upper
+bounds: other clients shared the token during the measurement.
 
 All jobs run in the `production` environment, so environment protection
 rules can guard the App key and the Slack token.
