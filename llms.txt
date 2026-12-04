@@ -26,7 +26,7 @@ To find an action for a workflow:
 - [Build & Test Actions](https://github.com/lfreleng-actions/.github/blob/main/profile/README.md#-build--test-actions): Build, test, audit and SBOM generation for Python, Java, Node.js, Go, Rust, Docker, Make and docs
 - [Publishing & Release Actions](https://github.com/lfreleng-actions/.github/blob/main/profile/README.md#-publishing--release-actions): Publish to PyPI, Maven Central, Nexus, npm, crates.io and OCI registries; promote GitHub releases and images; compute image tags
 - [Cloud & Infrastructure Actions](https://github.com/lfreleng-actions/.github/blob/main/profile/README.md#%EF%B8%8F-cloud--infrastructure-actions): Packer builds, OpenStack bastions over Tailscale and cloud resource clean-up
-- [Python Project Metadata Actions](https://github.com/lfreleng-actions/.github/blob/main/profile/README.md#-python-project-metadata-actions): Update Python project versions
+- [Python Project Metadata Actions](https://github.com/lfreleng-actions/.github/blob/main/profile/README.md#-python-project-metadata-actions): Update the version string of a Python project
 - [Tag & Version Validation Actions](https://github.com/lfreleng-actions/.github/blob/main/profile/README.md#%EF%B8%8F-tag--version-validation-actions): Validate SemVer/CalVer tags and signatures, verify tag pushes, extract and increment versions
 - [Gerrit Integration Actions](https://github.com/lfreleng-actions/.github/blob/main/profile/README.md#-gerrit-integration-actions): Mirror pull requests to Gerrit, check out changes, vote and run test Gerrit servers
 - [Security & Credentials Actions](https://github.com/lfreleng-actions/.github/blob/main/profile/README.md#-security--credentials-actions): Secrets retrieval, signing, vulnerability and workflow scanning, egress allow-lists, HTTPS-only APT sources
@@ -63,4 +63,4 @@ To find an action for a workflow:
 - [Organisation Resources](https://github.com/lfreleng-actions/.github/blob/main/profile/README.md#-organisation-resources): Templates for new actions, workflow repositories and bots; the publishing action standard; prebuilt lint hook bundles
 - [Organisation-wide configuration](https://github.com/lfreleng-actions/.github/blob/main/README.md): Shared configuration and the organisation-wide workflows in this repository
 - [AGENTS.md](https://github.com/lfreleng-actions/.github/blob/main/AGENTS.md): Binding contribution rules for AI coding agents in every organisation repository
-- [Tagging and Releasing Actions](https://github.com/lfreleng-actions/.github/blob/main/profile/README.md#tagging-and-releasing-actions): How to tag and release an action repository
+- [Tagging and Releasing Actions](https://github.com/lfreleng-actions/.github/blob/main/profile/README.md#tagging-and-releasing-actions): How to tag and release a repository with the shell-scripts release function

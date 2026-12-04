@@ -101,9 +101,9 @@ with signed tags and provenance attestations.
 
 <!-- markdownlint-disable MD013 -->
 
-| Action                                | Description                                               |
-| ------------------------------------- | --------------------------------------------------------- |
-| [python-project-version-patch-action] | Replace/update the Python project version string          |
+| Action                                | Description                                      |
+| ------------------------------------- | ------------------------------------------------ |
+| [python-project-version-patch-action] | Replace/update the Python project version string |
 
 <!-- markdownlint-enable MD013 -->
 
@@ -285,15 +285,14 @@ verify the actions and workflows in this organisation:
 
 <!-- markdownlint-disable MD013 -->
 
-| Repository                   | Purpose                                                                                                |
-| ---------------------------- | ------------------------------------------------------------------------------------------------------ |
-| [actions-template]           | Template repository for creating new GitHub Actions                                                    |
-| [workflows-template]         | Template repository for creating reusable workflow repositories                                        |
-| [bots-template]              | Template repository for creating Copilot-driven GitHub bots                                            |
-| [.github]                    | Organisation-wide configuration (default community health files, shared release-drafter configuration) |
-| [publishing-action-standard] | Contract, conformance tests and alignment guidance for publishing actions                              |
-| [prek-hook-bundles]          | Signed, prebuilt prek hook environments for linting across the organisation                            |
-| [releng-reusable-workflows]  | Shared/common workflows leveraging these actions (hosted in the [lfit](https://github.com/lfit) org)   |
+| Repository                   | Purpose                                                                     |
+| ---------------------------- | --------------------------------------------------------------------------- |
+| [actions-template]           | Template repository for creating new GitHub Actions                         |
+| [workflows-template]         | Template repository for creating reusable workflow repositories             |
+| [bots-template]              | Template repository for creating Copilot-driven GitHub bots                 |
+| [.github]                    | Mandated workflows, global configurations, policies, settings               |
+| [publishing-action-standard] | Contract, conformance tests and alignment guidance for publishing actions   |
+| [prek-hook-bundles]          | Signed, prebuilt prek hook environments for linting across the organisation |
 
 <!-- markdownlint-enable MD013 -->
 
@@ -341,72 +340,19 @@ available.
 
 ## Tagging and Releasing Actions
 
-### Prerequisites
-
-1. Merge all open/pending pull requests
-2. Sync your fork with upstream:
-
-<!-- markdownlint-disable MD013 -->
-
-``` shell
-git fetch upstream
-git checkout main
-git merge --ff-only upstream/main
-git push origin main
-```
-
-<!-- markdownlint-enable MD013 -->
-
-### Creating a release
-
-Create and push a signed, annotated tag:
+Release a repository with the `release` shell function from
+[`lfreleng-actions/shell-scripts`](https://github.com/lfreleng-actions/shell-scripts).
+It syncs the clone with its source of truth, reads the version from the
+repository's `release-drafter` draft, then creates and pushes the
+signed, annotated tag that publishes the release:
 
 ``` shell
-git tag -s -a v1.2.3 -m "v1.2.3"
-git push upstream v1.2.3
+release <repository>
 ```
 
-The tag push triggers one of two release workflows:
-
-<!-- markdownlint-disable MD013 -->
-
-| Workflow                  | Use case                                |
-| ------------------------- | --------------------------------------- |
-| `release.yaml`            | Generic (non-language-specific) actions |
-| `build-test-release.yaml` | Python actions that publish to PyPI     |
-
-<!-- markdownlint-enable MD013 -->
-
-> **Note:** These workflows live in each action repository,
-> not in this `.github` repo.
-
-#### Generic action/repository (`release.yaml`)
-
-A thin caller that delegates to the release reusable in
-[generic-workflows]. The reusable checks the pushed tag against the
-organisation's release-gating policy, ensures a draft release exists for
-the tag, and then publishes it.
-
-Repositories carried this as `tag-push.yaml` until the logic moved into
-the shared reusable; the name now describes the outcome rather than the
-trigger, and sits beside the `release-drafter.yaml` that creates the
-draft it publishes.
-
-#### Python action/repository (`build-test-release.yaml`)
-
-Runs the full Python release pipeline:
-
-1. Tag format and signature validation
-2. Python build with Sigstore signing and attestations
-3. Pytest test suite
-4. SBOM generation and Grype vulnerability scan
-5. pip-audit for known security issues
-6. Publish to test.pypi.org then pypi.org
-7. Attach build artefacts to the GitHub release
-8. Promote the draft release
-
-> **Note:** Release workflows for other language types
-> (Go, Maven, etc.) still need authoring.
+See its documentation for
+[installation](https://github.com/lfreleng-actions/shell-scripts#installation)
+and [usage](https://github.com/lfreleng-actions/shell-scripts#release).
 
 ## Contributing
 
@@ -584,7 +530,6 @@ to all repositories unless otherwise stated.
 [.github]: https://github.com/lfreleng-actions/.github
 [publishing-action-standard]: https://github.com/lfreleng-actions/publishing-action-standard
 [prek-hook-bundles]: https://github.com/lfreleng-actions/prek-hook-bundles
-[releng-reusable-workflows]: https://github.com/lfit/releng-reusable-workflows
 
 <!-- Tools -->
 [dependamerge]: https://github.com/lfreleng-actions/dependamerge
