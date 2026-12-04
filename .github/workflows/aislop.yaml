@@ -576,7 +576,7 @@ jobs:
           && steps.settings.outputs.level != 'off' }}
         continue-on-error: true
         # yamllint disable-line rule:line-length
-        uses: lfreleng-actions/.github/actions/findings-ratchet@39799460cf292525bf1dcc85900cd3a8a827ca68  # v0.23.1
+        uses: lfreleng-actions/.github/actions/findings-ratchet@00a7b25f214dc5455fca393c3013eccb83f8452d  # v0.23.2
         with:
           head-sarif: ${{ steps.scan.outputs['sarif-file'] }}
           # Only a base scan that succeeded and was scoped counts;
