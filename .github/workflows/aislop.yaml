@@ -14,7 +14,9 @@
 # Scope: the scan covers ONLY the files changed on the pull request
 # (aislop --changes --base), not the whole repository. The scheduled
 # aislop-sarif-publish.yaml workflow owns whole-repo scanning and
-# default-branch code-scanning SARIF.
+# default-branch code-scanning SARIF for the repositories that
+# .github/scan-scope.json selects; a copy of this workflow in a
+# repository outside that scope has no such publisher.
 #
 # Ratchet: on pull_request the gate compares the head scan against a
 # second scan of the merge base, run by the same pinned action over the

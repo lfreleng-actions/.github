@@ -44,7 +44,9 @@
 #
 # This workflow does NOT publish to code scanning. The scheduled
 # zizmor-sarif-publish.yaml workflow is the single source of
-# default-branch code-scanning SARIF for every repository. Publishing
+# default-branch code-scanning SARIF for the repositories that
+# .github/scan-scope.json selects; a copy of this workflow in a
+# repository outside that scope has no such publisher. Publishing
 # from here as well would create a second, competing zizmor analysis
 # lineage that GitHub cannot reconcile, leaving stale alerts open.
 #
