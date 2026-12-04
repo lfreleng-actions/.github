@@ -115,8 +115,8 @@ with signed tags and provenance attestations.
 | Action                                  | Description                                                           |
 | --------------------------------------- | --------------------------------------------------------------------- |
 | [tag-validate-action]                   | Unified tag validation for SemVer/CalVer and cryptographic signatures |
-| [tag-validate-semantic-action]          | Check a string/tag for Semantic Versioning conformity                 |
-| [tag-validate-calver-action]            | Check a string/tag for Calendar Versioning conformity                 |
+| [tag-validate-semantic-action]          | Deprecated: replaced by [tag-validate-action] (SemVer checks)         |
+| [tag-validate-calver-action]            | Deprecated: replaced by [tag-validate-action] (CalVer checks)         |
 | [python-project-tag-push-verify-action] | Check a pushed tag matches the declared Python project version        |
 | [version-extract-action]                | Extract version strings from supported software project types         |
 | [supported-versions-action]             | Resolve the supported release lines of languages and build tools      |
