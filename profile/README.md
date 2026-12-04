@@ -103,7 +103,6 @@ with signed tags and provenance attestations.
 
 | Action                                | Description                                               |
 | ------------------------------------- | --------------------------------------------------------- |
-| [python-project-version-action]       | Return the version of a Python project                    |
 | [python-project-version-patch-action] | Replace/update the Python project version string          |
 
 <!-- markdownlint-enable MD013 -->
@@ -478,7 +477,6 @@ to all repositories unless otherwise stated.
 [openstack-cron-action]: https://github.com/lfreleng-actions/openstack-cron-action
 
 <!-- Python Project Metadata Actions -->
-[python-project-version-action]: https://github.com/lfreleng-actions/python-project-version-action
 [python-project-version-patch-action]: https://github.com/lfreleng-actions/python-project-version-patch-action
 
 <!-- Tag & Version Validation Actions -->
