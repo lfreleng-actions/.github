@@ -63,4 +63,4 @@ To find an action for a workflow:
 - [Organisation Resources](https://github.com/lfreleng-actions/.github/blob/main/profile/README.md#-organisation-resources): Templates for new actions, workflow repositories and bots; the publishing action standard; prebuilt lint hook bundles
 - [Organisation-wide configuration](https://github.com/lfreleng-actions/.github/blob/main/README.md): Shared configuration and the organisation-wide workflows in this repository
 - [AGENTS.md](https://github.com/lfreleng-actions/.github/blob/main/AGENTS.md): Binding contribution rules for AI coding agents in every organisation repository
-- [Tagging and Releasing Actions](https://github.com/lfreleng-actions/.github/blob/main/profile/README.md#tagging-and-releasing-actions): How to tag and release an action repository
+- [Tagging and Releasing Actions](https://github.com/lfreleng-actions/.github/blob/main/profile/README.md#tagging-and-releasing-actions): How to tag and release a repository with the shell-scripts release function
