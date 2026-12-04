@@ -105,12 +105,13 @@
 # repository variable) to make reduced coverage block at the enforcing
 # gate levels instead.
 #
-# aislop-scan-action runs aislop twice, once for the JSON report and
-# once for the SARIF the ratchet reads, so a dependency audit can time
-# out in one run only and a finding vanish from the SARIF alone. In
-# ratchet mode a scan therefore also counts as coverage-degraded when
-# its SARIF carries a coverage notice, or when its JSON and SARIF
-# disagree on the number of findings other than notices. A degraded
+# aislop-scan-action runs aislop once for the JSON report and derives
+# the SARIF the ratchet reads from it with a bundled converter. The
+# gate still checks the converter rather than trust it: in ratchet
+# mode a scan also counts as coverage-degraded when its SARIF carries
+# a coverage notice, or when its JSON and SARIF disagree on the number
+# of findings other than notices, since a finding the conversion
+# dropped would otherwise vanish from the SARIF alone. A degraded
 # head scan warns (or, under AISLOP_STRICT_COVERAGE='true', blocks) as
 # above; a degraded base scan is not used, so the ratchet falls back
 # to absolute mode and a finding missing from the base can never
@@ -356,10 +357,10 @@ jobs:
           summary-repository: '${{ github.repository }}'
           summary-sha: '${{ steps.base_tree.outputs.merge-base }}'
 
-      # aislop-scan-action writes the JSON report and the SARIF from
-      # two separate aislop runs, so a dependency audit can time out in
-      # one of them only, and a finding then vanishes from the SARIF
-      # the ratchet reads. Count a scan as coverage-degraded when its
+      # aislop-scan-action derives the SARIF the ratchet reads from
+      # the JSON report of a single aislop run. Check the conversion
+      # rather than trust it: a finding it dropped would vanish from
+      # the SARIF alone. Count a scan as coverage-degraded when its
       # SARIF carries a coverage notice, or when its JSON and SARIF
       # disagree on the number of other findings; for the base, also
       # when its JSON carries a notice or an engine binary is missing.
@@ -454,7 +455,8 @@ jobs:
               if json_count != sarif_count:
                   reasons.append(
                       f"the JSON report holds {json_count} finding(s) and"
-                      f" the SARIF {sarif_count}; aislop's two runs disagree"
+                      f" the SARIF {sarif_count}; the SARIF conversion"
+                      " disagrees with the report"
                   )
               return "; ".join(reasons)
 
@@ -821,10 +823,10 @@ jobs:
           # own exit status, the only place aislop applies its score
           # threshold itself. A ratchet that fell back to absolute mode
           # runs it too, after its own verdict on the head SARIF: the
-          # JSON report comes from a separate aislop run, so a finding
-          # it holds can be missing from the SARIF (a dependency audit
-          # that timed out there alone), and an unusable base must
-          # enforce no less than AISLOP_GATE_MODE=absolute does.
+          # SARIF is converted from the JSON report, so a finding the
+          # conversion dropped would be missing from it, and an
+          # unusable base must enforce no less than
+          # AISLOP_GATE_MODE=absolute does.
           if [ "${GATE_MODE}" = 'absolute' ] \
              || [ "${EFFECTIVE_MODE}" != 'ratchet' ]; then
             if [ "${GATE_MODE}" = 'ratchet' ]; then

@@ -623,10 +623,11 @@ files 0–100 and reports each finding with severity and location.
   repository variable to `true` to make reduced coverage block at the
   enforcing gate levels. A missing engine binary (`engines-ready` =
   `false` from the action) counts as reduced coverage in the same
-  way. `aislop-scan-action` writes the JSON report and the SARIF from
-  two separate aislop runs, so in `ratchet` mode a scan also counts as
-  reduced coverage when its SARIF carries a coverage notice, or when
-  its JSON report and SARIF disagree on the number of other findings.
+  way. `aislop-scan-action` derives the SARIF from the JSON report of
+  a single aislop run; as a check on that conversion, in `ratchet`
+  mode a scan also counts as reduced coverage when its SARIF carries
+  a coverage notice, or when its JSON report and SARIF disagree on
+  the number of other findings.
   On the head that warns, or blocks under `AISLOP_STRICT_COVERAGE`;
   on the merge base the gate discards the base scan and falls back to
   absolute mode, so a finding missing from the base can never excuse
