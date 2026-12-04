@@ -101,9 +101,9 @@ with signed tags and provenance attestations.
 
 <!-- markdownlint-disable MD013 -->
 
-| Action                                | Description                                               |
-| ------------------------------------- | --------------------------------------------------------- |
-| [python-project-version-patch-action] | Replace/update the Python project version string          |
+| Action                                | Description                                      |
+| ------------------------------------- | ------------------------------------------------ |
+| [python-project-version-patch-action] | Replace/update the Python project version string |
 
 <!-- markdownlint-enable MD013 -->
 
