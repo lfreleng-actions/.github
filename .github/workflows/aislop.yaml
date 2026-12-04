@@ -280,7 +280,7 @@ jobs:
         # the enforcing levels stay fail-closed.
         continue-on-error: ${{ steps.settings.outputs.level == 'off' }}
         # yamllint disable-line rule:line-length
-        uses: lfreleng-actions/aislop-scan-action@3082e4a4dc58dce81d283b7fe28bccea0a02dd2f  # v0.7.0
+        uses: lfreleng-actions/aislop-scan-action@e5f33a90a9ae5e40f247c73e3fc3f1bda6ff1b77  # v0.8.0
         with:
           # In ratchet mode the diff base is the merge base resolved
           # above, the commit the base scan below covers, so the ratchet
@@ -349,7 +349,7 @@ jobs:
         if: ${{ steps.base_tree.outputs.ready == 'true' }}
         continue-on-error: true
         # yamllint disable-line rule:line-length
-        uses: lfreleng-actions/aislop-scan-action@3082e4a4dc58dce81d283b7fe28bccea0a02dd2f  # v0.7.0
+        uses: lfreleng-actions/aislop-scan-action@e5f33a90a9ae5e40f247c73e3fc3f1bda6ff1b77  # v0.8.0
         with:
           scan-mode: 'changes'
           base: '${{ steps.base_tree.outputs.head-sha }}'
