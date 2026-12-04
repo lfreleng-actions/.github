@@ -82,8 +82,9 @@
 #                   resolving 'extends' and its defaults, and the JSON
 #                   report does not expose it.
 #   off             Advisory only: report via the step summary and
-#                   inline annotations without blocking anything. No
-#                   base scan runs.
+#                   inline annotations without blocking anything,
+#                   not even a scan that fails to run. No base scan
+#                   runs.
 #
 # Repository variables of the same names override the organisation
 # values, so a repository can sit at 'high' or 'absolute' without
@@ -270,6 +271,11 @@ jobs:
 
       - name: 'Run aislop quality gate (changed files)'
         id: 'scan'
+        # The action fails its own step when the tool breaks or a
+        # required engine binary is missing. At level 'off' that must
+        # not fail the job, so the gate step still runs and passes;
+        # the enforcing levels stay fail-closed.
+        continue-on-error: ${{ steps.settings.outputs.level == 'off' }}
         # yamllint disable-line rule:line-length
         uses: lfreleng-actions/aislop-scan-action@3082e4a4dc58dce81d283b7fe28bccea0a02dd2f  # v0.7.0
         with:

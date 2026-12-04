@@ -595,8 +595,8 @@ files 0–100 and reports each finding with severity and location.
     never computes a threshold itself: aislop resolves `extends` and
     its defaults before applying `ci.failBelow`, and its report does
     not expose the result.
-  - **`off`** — advisory: the workflow reports without blocking, and
-    runs no base scan.
+  - **`off`** — advisory: the workflow reports without blocking, even
+    when the scan itself fails, and runs no base scan.
 
   **Repository** variables of the same names override the
   organisation values, so a repository carrying a backlog can sit at
