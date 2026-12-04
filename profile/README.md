@@ -114,8 +114,6 @@ with signed tags and provenance attestations.
 | Action                                  | Description                                                           |
 | --------------------------------------- | --------------------------------------------------------------------- |
 | [tag-validate-action]                   | Unified tag validation for SemVer/CalVer and cryptographic signatures |
-| [tag-validate-semantic-action]          | Deprecated: replaced by [tag-validate-action] (SemVer checks)         |
-| [tag-validate-calver-action]            | Deprecated: replaced by [tag-validate-action] (CalVer checks)         |
 | [python-project-tag-push-verify-action] | Check a pushed tag matches the declared Python project version        |
 | [version-extract-action]                | Extract version strings from supported software project types         |
 | [supported-versions-action]             | Resolve the supported release lines of languages and build tools      |
@@ -481,8 +479,6 @@ to all repositories unless otherwise stated.
 
 <!-- Tag & Version Validation Actions -->
 [tag-validate-action]: https://github.com/lfreleng-actions/tag-validate-action
-[tag-validate-semantic-action]: https://github.com/lfreleng-actions/tag-validate-semantic-action
-[tag-validate-calver-action]: https://github.com/lfreleng-actions/tag-validate-calver-action
 [python-project-tag-push-verify-action]: https://github.com/lfreleng-actions/python-project-tag-push-verify-action
 [version-extract-action]: https://github.com/lfreleng-actions/version-extract-action
 [supported-versions-action]: https://github.com/lfreleng-actions/supported-versions-action
