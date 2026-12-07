@@ -257,6 +257,11 @@ jobs:
         with:
           enable-cache: false
 
+      # This step runs in the repository's checkout, so uv reads the
+      # repository's settings. They are for its own install. Read for
+      # the Atheris pin as well, the ranges a repository sets under
+      # [tool.uv] constraint-dependencies fail --require-hashes, which
+      # takes exact pins alone; --no-config keeps them out of it.
       - name: 'Install the repository and Atheris'
         id: 'venv'
         shell: bash
@@ -274,7 +279,8 @@ jobs:
           else
             uv venv --python "${PYTHON}" "${UV_PROJECT_ENVIRONMENT}"
           fi
-          uv pip install --python "${UV_PROJECT_ENVIRONMENT}/bin/python" \
+          uv pip install --no-config \
+            --python "${UV_PROJECT_ENVIRONMENT}/bin/python" \
             --require-hashes --only-binary=:all: -r "${REQUIREMENTS}"
           echo "python=${UV_PROJECT_ENVIRONMENT}/bin/python" >> "$GITHUB_OUTPUT"
 
