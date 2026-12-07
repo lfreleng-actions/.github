@@ -176,6 +176,22 @@ def test_only_the_fuzz_job_runs_harnesses() -> None:
             assert bool(runs_code) == (path == REPOSITORY and name == "fuzz"), name
 
 
+def test_atheris_install_reads_no_uv_settings_from_the_target() -> None:
+    """The Atheris install ignores the uv settings of the repository it joins.
+
+    The step runs in the target checkout, where uv would apply the
+    repository's [tool.uv] settings to the central pin as well, and
+    --require-hashes refuses any range its constraint-dependencies set.
+    """
+    fuzz = steps(jobs(REPOSITORY)["fuzz"])
+    [install] = [step for step in fuzz if step.get("id") == "venv"]
+    assert install["working-directory"] == "target"
+    script = str(install["run"]).replace("\\\n", " ")
+    [atheris] = [line for line in script.splitlines() if "uv pip install" in line]
+    assert "--no-config" in atheris.split()
+    assert "--require-hashes" in atheris.split()
+
+
 def test_jobs_holding_a_secret_execute_nothing_from_the_target() -> None:
     """Steps in a job with a secret run only pinned actions and tool scripts."""
     checked = 0
