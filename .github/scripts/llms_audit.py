@@ -13,7 +13,9 @@ reports three kinds of finding:
 - a catalogue category of profile/README.md that llms.txt does not
   link;
 - an archived repository that llms.txt names. The names come from
-  ARCHIVED_REPOS, one per line, as repo-audit.yaml lists them.
+  ARCHIVED_REPOS, one per line, as repo-audit.yaml lists them. Without
+  that variable the script skips this check and says so, as on a pull
+  request, where llms-audit.yaml runs it with no repository list.
 
 It cannot judge prose: whether the phrase describing a category still
 fits that category's entries is for a maintainer to check.
@@ -62,6 +64,7 @@ REMINDER = (
     " **both** files and update them together. `llms.txt` describes each"
     " catalogue category in its own words, and no tool checks that wording."
 )
+UNCHECKED = "Archived repositories were not checked: ARCHIVED_REPOS is not set"
 
 # A line ends where an editor ends it: str.splitlines also splits at
 # form feeds and other separators, which would shift the line numbers.
@@ -293,15 +296,24 @@ def counted(findings: Sequence[str], noun: str) -> str:
     return f"{len(findings)} {INDEX} {noun}{plural}"
 
 
-def summary(findings: Sequence[str]) -> str:
+def summary(findings: Sequence[str], *, archived_checked: bool = True) -> str:
     """Render the job summary section, opening with a blank line."""
-    if not findings:
+    unchecked = [] if archived_checked else ["", f"{UNCHECKED}."]
+    if not findings and archived_checked:
         lines = [
             f"### ✅ {INDEX} Consistent",
             "",
             f"Every link from `{INDEX}` into this repository resolves, it",
             "links every catalogue category of the profile README, and it",
             "names no archived repository.",
+        ]
+    elif not findings:
+        lines = [
+            f"### ✅ {INDEX} Consistent",
+            "",
+            f"Every link from `{INDEX}` into this repository resolves, and",
+            "it links every catalogue category of the profile README.",
+            *unchecked,
         ]
     else:
         lines = [
@@ -314,6 +326,7 @@ def summary(findings: Sequence[str]) -> str:
             "**Action required:** Correct each line named above: repair or",
             "remove the link, add a link for the category, or remove the",
             "archived repository's name.",
+            *unchecked,
             "",
             REMINDER,
         ]
@@ -336,7 +349,8 @@ def main(argv: list[str] | None = None) -> int:
     _ = parser.add_argument("--root", default=".", help="checkout to audit")
     args = parser.parse_args(argv)
     root = Path(cast("str", args.root))
-    archived = os.environ.get("ARCHIVED_REPOS", "").splitlines()
+    listed = os.environ.get("ARCHIVED_REPOS")
+    archived = [] if listed is None else listed.splitlines()
     try:
         findings = audit(root, archived)
     except OSError as error:
@@ -349,13 +363,18 @@ def main(argv: list[str] | None = None) -> int:
             print(f"  - {finding}")
     else:
         print(f"{INDEX} is consistent with the files it indexes")
+    if listed is None:
+        print(UNCHECKED)
     append(
         "GITHUB_OUTPUT",
         f"notify={'true' if findings else 'false'}\n"
         f"count={len(findings)}\n"
         f"slack_list={slack_list(findings)}\n",
     )
-    append("GITHUB_STEP_SUMMARY", summary(findings))
+    append(
+        "GITHUB_STEP_SUMMARY",
+        summary(findings, archived_checked=listed is not None),
+    )
     return 0
 
 

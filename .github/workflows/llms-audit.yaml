@@ -1,0 +1,88 @@
+---
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: 2026 The Linux Foundation
+
+# Audits llms.txt on a pull request that can break it.
+#
+# llms.txt is written by hand and links into profile/README.md,
+# README.md and AGENTS.md. repo-audit.yaml audits it each week and
+# reports to Slack. This workflow runs the same script on a pull
+# request that changes llms.txt or one of those files, and fails on a
+# finding, so the pull request that breaks a link or adds a catalogue
+# category is the one that repairs llms.txt.
+#
+# The script reads the checkout alone: no token and no network. It
+# leaves one check to the weekly audit, the one for archived
+# repositories that llms.txt still names, which needs the
+# organisation's repository list and does not depend on the change.
+
+name: 'llms.txt Audit 📑'
+
+# yamllint disable-line rule:truthy
+on:
+  pull_request:
+    paths:
+      - 'llms.txt'
+      - 'profile/README.md'
+      - 'README.md'
+      - 'AGENTS.md'
+      - '.github/scripts/llms_audit.py'
+      - '.github/workflows/llms-audit.yaml'
+
+permissions: {}
+
+concurrency:
+  group: 'llms-audit-${{ github.ref }}'
+  cancel-in-progress: true
+
+jobs:
+  llms-audit:
+    name: 'Audit llms.txt'
+    runs-on: 'ubuntu-latest'
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      # Load the egress allow-list out-of-band and publish it as
+      # $CONNECTION_ALLOW_LIST for the harden-runner step below.
+      # yamllint disable-line rule:line-length
+      - uses: lfreleng-actions/harden-runner-block-action@65ff87957e1cac2de3203a85dbb07c31810321cb  # v0.16.4
+        with:
+          config: '@92d676d006ece545f46a3ce022d13c5da01e36a7'  # v0.23.3
+
+      - name: 'Harden runner (block)'
+        # yamllint disable-line rule:line-length
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c  # v2.23.0
+        with:
+          egress-policy: 'block'
+          allowed-endpoints: >
+            ${{ env.CONNECTION_ALLOW_LIST }}
+
+      - name: 'Checkout repository'
+        # yamllint disable-line rule:line-length
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      # ARCHIVED_REPOS stays unset, so the script skips the check for
+      # archived repositories and says so.
+      - name: 'Audit llms.txt'
+        id: 'llms'
+        shell: 'bash'
+        run: |
+          # Audit llms.txt against the files it indexes
+          set -euo pipefail
+          python3 .github/scripts/llms_audit.py
+
+      # The script exits 0 whatever it finds: in the weekly audit a
+      # finding becomes a Slack post. Here a finding fails the job.
+      - name: 'Fail on findings'
+        if: ${{ steps.llms.outputs.notify == 'true' }}
+        shell: 'bash'
+        env:
+          COUNT: '${{ steps.llms.outputs.count }}'
+        run: |
+          # Fail on findings
+          echo "::error::llms.txt audit: ${COUNT} finding(s); the job" \
+            "summary names the file and line of each"
+          exit 1
