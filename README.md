@@ -47,7 +47,8 @@ level. Each entry below says how the rest reach repositories.
   needs a matching link in `llms.txt`, and a change to a category's
   entries can outdate the phrase `llms.txt` uses to describe it. Check
   both files whenever either changes; the weekly `repo-audit.yaml`
-  messages carry the same reminder.
+  messages carry the same reminder, and `llms-audit.yaml` checks the
+  links and the categories on each pull request that changes either.
 
 ### Organisation Profile
 
@@ -112,6 +113,13 @@ level. Each entry below says how the rest reach repositories.
   It also audits [`llms.txt`](llms.txt) and reports links that no
   longer resolve, catalogue categories without a link, and archived
   repositories it still names.
+- **[`llms-audit.yaml`](.github/workflows/llms-audit.yaml)** — Runs
+  the same audit of [`llms.txt`](llms.txt) on a pull request that
+  changes it or a file it links into (`profile/README.md`, `README.md`
+  or `AGENTS.md`), and fails on a link that no longer resolves or a
+  catalogue category without a link. It reads the checkout alone, with
+  no token, and leaves the check for archived repositories to the
+  weekly audit.
 - **[`zizmor.yaml`](.github/workflows/zizmor.yaml)** — Organisation-wide
   static security audit of GitHub Actions workflows and composite actions
   using [zizmor](https://docs.zizmor.sh/). Runs on every pull request
@@ -1490,7 +1498,10 @@ a category still fits that category's entries is for a maintainer to
 check. It reads headings written as plain text, emoji and inline code,
 and reports a link to a heading that uses other markup as missing. Run
 it from the repository root with
-`python3 .github/scripts/llms_audit.py`.
+`python3 .github/scripts/llms_audit.py`. The archived-repository check
+needs the names in `ARCHIVED_REPOS`, one per line; without that
+variable the script skips the check and says so, which is how
+`llms-audit.yaml` runs it on pull requests.
 
 The workflow requires:
 

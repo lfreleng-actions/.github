@@ -185,18 +185,25 @@ def checkout(tmp_path: Path, index: str = INDEX) -> Path:
 
 
 def run_script(
-    root: Path, archived: str = ""
+    root: Path, archived: str | None = ""
 ) -> tuple[subprocess.CompletedProcess[str], str, str]:
-    """Run the script as the workflow does; return it, its outputs and summary."""
+    """Run the script as a workflow does; return it, its outputs and summary.
+
+    repo-audit.yaml always sets ARCHIVED_REPOS, to an empty string when
+    the organisation has archived nothing. llms-audit.yaml leaves it
+    unset, which archived=None stands for.
+    """
     output = root.parent / "output"
     summary = root.parent / "summary"
     for path in (output, summary):
         _ = path.write_text("", encoding="utf-8")
     env = os.environ | {
-        "ARCHIVED_REPOS": archived,
         "GITHUB_OUTPUT": str(output),
         "GITHUB_STEP_SUMMARY": str(summary),
     }
+    _ = env.pop("ARCHIVED_REPOS", None)
+    if archived is not None:
+        env["ARCHIVED_REPOS"] = archived
     proc = subprocess.run(
         [sys.executable, "-I", str(SCRIPT), f"--root={root}"],
         capture_output=True,
@@ -383,7 +390,45 @@ def test_script_reports_a_consistent_checkout(tmp_path: Path) -> None:
     assert proc.stdout == "llms.txt is consistent with the files it indexes\n"
     assert output.splitlines() == ["notify=false", "count=0", "slack_list="]
     assert summary.startswith("\n### \u2705 llms.txt Consistent\n")
+    assert "names no archived repository." in summary
+    assert la.UNCHECKED not in summary
     assert la.REMINDER not in summary
+
+
+def test_script_says_when_archived_repositories_went_unchecked(
+    tmp_path: Path,
+) -> None:
+    """Without ARCHIVED_REPOS a clean audit claims nothing about archives."""
+    proc, output, summary = run_script(checkout(tmp_path), None)
+    assert proc.returncode == 0, proc.stderr
+    assert proc.stdout.splitlines() == [
+        "llms.txt is consistent with the files it indexes",
+        la.UNCHECKED,
+    ]
+    assert output.splitlines() == ["notify=false", "count=0", "slack_list="]
+    assert summary.startswith("\n### \u2705 llms.txt Consistent\n")
+    assert "archived repository" not in summary
+    assert summary.endswith(f"\n\n{la.UNCHECKED}.\n")
+
+
+def test_findings_without_the_archived_list_say_so_too(tmp_path: Path) -> None:
+    """Findings from the other checks still come with the notice."""
+    index = INDEX.replace("#44-github-actions-pinning", "#45-pinning")
+    proc, output, summary = run_script(checkout(tmp_path, index), None)
+    heading = "llms.txt:6: no such heading: AGENTS.md#45-pinning"
+    assert proc.returncode == 0, proc.stderr
+    assert proc.stdout.splitlines() == [
+        "::warning::Found 1 llms.txt finding",
+        f"  - {heading}",
+        la.UNCHECKED,
+    ]
+    assert output.splitlines() == [
+        "notify=true",
+        "count=1",
+        f"slack_list={heading}",
+    ]
+    assert f"\n{la.UNCHECKED}.\n\n{la.REMINDER}\n" in summary
+    assert summary.endswith(la.REMINDER + "\n")
 
 
 def test_script_fails_when_llms_txt_is_missing(tmp_path: Path) -> None:
