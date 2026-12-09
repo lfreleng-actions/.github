@@ -500,6 +500,26 @@ def test_frame_outside_the_checkout_falls_back(tmp_path: Path) -> None:
     )
 
 
+def test_unraisable_report_after_the_traceback_is_ignored(tmp_path: Path) -> None:
+    """A traceback sys.unraisablehook prints at exit does not replace the real one."""
+    case = Handover(tmp_path)
+    log = uncaught().replace(
+        "\n\n==9==",
+        "\nINFO: Instrumentation complete.\n"
+        "Exception ignored in: <function _removeHandlerRef at 0x7f>\n"
+        "Traceback (most recent call last):\n"
+        '  File "/opt/python/lib/python3.13/logging/__init__.py", line 891,'
+        " in _removeHandlerRef\n"
+        "TypeError: 'NoneType' object is not callable\n==9==",
+    )
+    case.process(log, 77)
+    [result] = case.built()
+    assert where(result) == ("pkg/core.py", 7)
+    assert message(result) == (
+        f"Uncaught ValueError in check, reached from fuzz harness {HARNESS}"
+    )
+
+
 def test_frame_through_a_symlink_falls_back(tmp_path: Path) -> None:
     """A checkout path through a symlink is not a file inside the checkout."""
     case = Handover(tmp_path)
