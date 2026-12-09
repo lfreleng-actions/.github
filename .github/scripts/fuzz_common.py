@@ -181,6 +181,11 @@ LIBFUZZER_ERROR = "ERROR: libFuzzer:"
 TRACEBACK_START = "Traceback (most recent call last):"
 
 
+# sys.unraisablehook opens its report with this, at interpreter exit
+# too, after the uncaught exception's traceback; it ends that block.
+UNRAISABLE = "Exception ignored"
+
+
 TRACEBACK_FRAME = re.compile(r'\s*File "([^"\x00]+)", line ([0-9]{1,9}), in (.+)')
 
 
@@ -303,7 +308,7 @@ def frames_after(lines: list[str], start: int, pattern: re.Pattern[str]) -> list
     frames: list[Frame] = []
     block_open = False
     for line in lines[start + 1 :]:
-        if LIBFUZZER_ERROR in line:
+        if LIBFUZZER_ERROR in line or line.startswith(UNRAISABLE):
             break
         if TRACEBACK_START in line or "most recent call first" in line:
             if pattern is TIMEOUT_FRAME and block_open:
