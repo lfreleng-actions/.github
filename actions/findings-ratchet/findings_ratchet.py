@@ -48,7 +48,14 @@ EXIT_FAIL = 1
 WF_DATA = str.maketrans({"%": "%25", "\r": "%0D", "\n": "%0A"})
 WF_PROPERTY = WF_DATA | str.maketrans({":": "%3A", ",": "%2C"})
 MD_CELL = str.maketrans(
-    {"&": "&amp;", "<": "&lt;", ">": "&gt;", "|": "\\|", "`": "\\`"}
+    {
+        "&": "&amp;",
+        "<": "&lt;",
+        ">": "&gt;",
+        "\\": "&#92;",
+        "|": "\\|",
+        "`": "\\`",
+    }
 )
 
 Key = tuple[str, str, str]

@@ -853,7 +853,6 @@ def test_absolute_path_outside_root_fails_closed(
     assert "outside the checkout" in out.commands("error")[0]
 
 
-@pytest.mark.xfail(strict=True, reason="Markdown cells do not escape backslashes yet")
 def test_markdown_cell_escapes_backslashes_before_pipes(
     run: Callable[..., Outcome],
 ) -> None:
