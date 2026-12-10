@@ -856,6 +856,15 @@ def test_absolute_path_outside_root_fails_closed(
     assert "outside the checkout" in out.commands("error")[0]
 
 
+@pytest.mark.xfail(strict=True, reason="Markdown cells do not escape backslashes yet")
+def test_markdown_cell_escapes_backslashes_before_pipes(
+    run: Callable[..., Outcome],
+) -> None:
+    """A backslash before a pipe cannot escape the table-cell delimiter."""
+    out = run(sarif([result("rule-a", "a.py", message=r"a\|b")]), sarif([]))
+    assert r"a&#92;\|b" in out.summary
+
+
 RATCHET_STDOUT = """\
 findings-ratchet (ratchet): base 2, head 2, new 1, fixed 1: fail
 ::stop-commands::TOKEN
