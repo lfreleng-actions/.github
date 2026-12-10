@@ -838,9 +838,6 @@ def test_absolute_mode_clean_head_passes(run: Callable[..., Outcome]) -> None:
     assert "findings-ratchet (absolute): head 0: pass\n" in out.stdout
 
 
-@pytest.mark.xfail(
-    strict=True, reason="absolute paths outside root are not refused yet"
-)
 def test_absolute_path_outside_root_fails_closed(
     run: Callable[..., Outcome],
 ) -> None:

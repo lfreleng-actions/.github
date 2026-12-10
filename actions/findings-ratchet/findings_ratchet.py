@@ -128,6 +128,15 @@ def normalise_path(uri: str, root: str) -> str:
     if not path:
         return ""
     path = posixpath.normpath(path)
+    if path.startswith("/"):
+        if root == "/":
+            return path.lstrip("/")
+        if root and path.startswith(root + "/"):
+            return path[len(root) + 1 :]
+        if root and path == root:
+            return ""
+        msg = f"artifact URI {uri!r} resolves outside the checkout"
+        raise SarifError(msg)
     if root:
         if path == root:
             return ""
@@ -161,7 +170,7 @@ def extract(log: dict[str, object], root: str, options: Options) -> list[Finding
     or a counted aislop dependency result names no package.
     """
     root = root.removeprefix("file://").replace("\\", "/")
-    root = posixpath.normpath(root).rstrip("/") if root else ""
+    root = posixpath.normpath(root) if root else ""
     findings: list[Finding] = []
     for run_obj in as_list(log.get("runs")):
         run = as_dict(run_obj)
