@@ -290,6 +290,7 @@ class GoRunner:
             f"-fuzz=^{function}$",
             f"-fuzztime={run.seconds}s",
             "-fuzzminimizetime=30s",
+            "-parallel=1",
             "-vet=off",
             "-exec=prlimit --as=2147483648 --",
             package,

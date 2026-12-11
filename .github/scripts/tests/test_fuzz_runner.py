@@ -654,6 +654,7 @@ def test_go_fuzz_confirms_and_saves_new_failure(tmp_path: Path) -> None:
         "-fuzz=^FuzzFake$",
         "-fuzztime=1s",
         "-fuzzminimizetime=30s",
+        "-parallel=1",
         "-vet=off",
         "-exec=prlimit --as=2147483648 --",
         "./pkg",

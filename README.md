@@ -1131,7 +1131,7 @@ Dependabot, in
 
      ```sh
      go test -run='^$' -fuzz='^FuzzXxx$' -fuzztime=<n>s \
-       -fuzzminimizetime=30s -vet=off \
+       -fuzzminimizetime=30s -parallel=1 -vet=off \
        -exec='prlimit --as=2147483648 --' <dir>
      ```
 
