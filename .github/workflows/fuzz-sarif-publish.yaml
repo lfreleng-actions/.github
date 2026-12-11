@@ -5,10 +5,9 @@
 # Organisation-wide fuzz SARIF publisher.
 #
 # Once a day this workflow finds every in-scope organisation repository
-# that carries a Python fuzz harness (a tracked .py file with a line
-# containing 'import atheris'; see the harness contract in the README),
-# runs each harness for a bounded time and publishes what fails to that
-# repository's default-branch code scanning under the tool name 'fuzz'.
+# that carries a Python fuzz harness or Go fuzz target (see the harness
+# contracts in the README), runs each for a bounded time and publishes
+# what fails to default-branch code scanning under the tool name 'fuzz'.
 # Scope comes from the shared repo-discovery.yaml workflow and
 # .github/scan-scope.json, as for the zizmor and aislop publishers.
 #
@@ -221,6 +220,8 @@ jobs:
           export GIT_CONFIG_VALUE_0="Authorization: Basic ${basic}"
           unset TOKEN basic
           segment='[A-Za-z0-9_.][A-Za-z0-9_.-]*'
+          go_pattern='^func Fuzz[A-Z][A-Za-z0-9_]*\('
+          go_pattern+='[A-Za-z0-9_]+ \*testing\.F\)'
           found="${RUNNER_TEMP}/fuzz-select.jsonl"
           unreadable=()
           : > "${found}"
@@ -246,6 +247,8 @@ jobs:
               continue
             fi
             harnesses=()
+            python_count=0
+            go_count=0
             while IFS= read -r -d '' match; do
               path="${match#"${commit}:"}"
               # Only a regular file (blob mode 100644 or 100755) whose
@@ -262,17 +265,139 @@ jobs:
                 continue
               fi
               harnesses+=("${path}")
+              python_count=$((python_count + 1))
             done < "${work}.paths"
-            rm -rf "${work}" "${work}.paths"
+            rm -f "${work}.paths"
+            go_rc=0
+            go_mod_mode="$(git -C "${work}" ls-tree "${commit}" \
+                             -- ':(literal)go.mod' | cut -d' ' -f1)"
+            if [[ "${go_mod_mode}" == 100644 ]] \
+               || [[ "${go_mod_mode}" == 100755 ]]; then
+              git -C "${work}" grep -z -l -E "${go_pattern}" "${commit}" \
+                -- '*_test.go' > "${work}.go-paths" || go_rc=$?
+              if [ "${go_rc}" -gt 1 ]; then
+                echo "::error::cannot search Go targets in" \
+                     "${ORG}/${repo}@${commit}"
+                unreadable+=("${repo}")
+                rm -rf "${work}" "${work}.go-paths"
+                continue
+              fi
+              go_mods=()
+              while IFS= read -r -d '' tree_path; do
+                if [[ "${tree_path}" == 'go.mod' ]] \
+                   || [[ "${tree_path}" == */go.mod ]]; then
+                  go_mods+=("${tree_path}")
+                fi
+              done < <(git -C "${work}" ls-tree -r -z --name-only "${commit}")
+              go_names=()
+              go_declarations=()
+              go_decl_paths=()
+              go_decl_valid=()
+              declare -A name_counts=()
+              declare -A declaration_counts=()
+              go_read_error=0
+              while IFS= read -r -d '' match; do
+                path="${match#"${commit}:"}"
+                mode="$(git -C "${work}" ls-tree "${commit}" \
+                          -- ":(literal)${path}" \
+                        | cut -d' ' -f1)"
+                nested=0
+                for mod in "${go_mods[@]}"; do
+                  [[ "${mod}" == 'go.mod' ]] && continue
+                  mod_dir="${mod%/go.mod}"
+                  if [[ "${path}" == "${mod_dir}/"* ]]; then
+                    nested=1
+                    break
+                  fi
+                done
+                valid=1
+                if [[ ! "${path}" =~ ^(${segment}/)*${segment}_test\.go$ ]] \
+                   || [[ "/${path}/" == */./* || "/${path}/" == */../* ]] \
+                   || [[ "/${path}/" == */testdata/* ]] \
+                   || [[ "/${path}/" == */vendor/* ]] \
+                   || [[ "${path}" =~ (^|/)[._][^/]* ]] \
+                   || [[ "${mode}" != 100644 && "${mode}" != 100755 ]] \
+                   || [[ "${nested}" -eq 1 ]]; then
+                  echo "::warning::${ORG}/${repo}: skipping Go target file" \
+                       "$(printf '%q' "${path}")"
+                  valid=0
+                fi
+                if ! git -C "${work}" cat-file blob "${commit}:${path}" \
+                     > "${work}.blob"; then
+                  echo "::error::cannot read Go test file" \
+                       "$(printf '%q' "${path}")"
+                  unreadable+=("${repo}")
+                  go_read_error=1
+                  break
+                fi
+                grep -o -E "${go_pattern}" "${work}.blob" \
+                  > "${work}.declarations" || true
+                while IFS= read -r declaration; do
+                  name="$(sed -E 's/^func (Fuzz[A-Z][A-Za-z0-9_]*)\(.*/\1/' \
+                    <<< "${declaration}")"
+                  directory="${path%/*}"
+                  [[ "${directory}" == "${path}" ]] && directory=''
+                  name_key="${directory}/${name}"
+                  count="${name_counts["${name_key}"]:-0}"
+                  name_counts["${name_key}"]=$((count + 1))
+                  count="${declaration_counts["${declaration}"]:-0}"
+                  declaration_counts["${declaration}"]=$((count + 1))
+                  go_names+=("${name}")
+                  go_declarations+=("${declaration}")
+                  go_decl_paths+=("${path}")
+                  go_decl_valid+=("${valid}")
+                done < "${work}.declarations"
+              done < "${work}.go-paths"
+              if [[ "${go_read_error}" -eq 1 ]]; then
+                rm -rf "${work}" "${work}.go-paths" "${work}.blob"
+                continue
+              fi
+              for index in "${!go_names[@]}"; do
+                name="${go_names[index]}"
+                declaration="${go_declarations[index]}"
+                path="${go_decl_paths[index]}"
+                [[ "${go_decl_valid[index]}" -eq 1 ]] || continue
+                directory="${path%/*}"
+                [[ "${directory}" == "${path}" ]] && directory=''
+                name_key="${directory}/${name}"
+                if [[ "${name_counts["${name_key}"]}" -gt 1 ]]; then
+                  echo "::warning::${ORG}/${repo}:" \
+                       "skipping duplicate Go target" \
+                       "$(printf '%q' "${path}:${name}")"
+                  continue
+                fi
+                if [[ "${declaration_counts["${declaration}"]}" -gt 1 ]]; then
+                  echo "::warning::${ORG}/${repo}:" \
+                       "skipping repeated Go declaration" \
+                       "$(printf '%q' "${path}:${name}")"
+                  continue
+                fi
+                harnesses+=("${path}:${name}")
+                go_count=$((go_count + 1))
+              done
+              rm -f "${work}.go-paths" "${work}.blob" "${work}.declarations"
+            fi
+            rm -rf "${work}"
             if [ "${#harnesses[@]}" -eq 0 ]; then
               continue
             fi
-            echo "${ORG}/${repo}@${commit}: ${#harnesses[@]} harness(es)"
+            engines=()
+            [ "${go_count}" -eq 0 ] || engines+=(go)
+            [ "${python_count}" -eq 0 ] || engines+=(python)
+            engine_json="$(
+              printf '%s\n' "${engines[@]}" \
+                | sort \
+                | jq -R . \
+                | jq -cs '.'
+            )"
+            echo "${ORG}/${repo}@${commit}:" \
+                 "${#harnesses[@]} harness(es) (${engines[*]})"
             printf '%s\n' "${harnesses[@]}" | sort | jq -R . \
               | jq -cs --arg repo "${repo}" --arg branch "${branch}" \
-                  --arg commit "${commit}" \
+                  --arg commit "${commit}" --argjson engines "${engine_json}" \
                   '{repo: $repo, default_branch: $branch, commit: $commit,
-                    harnesses: (. | tojson), count: length}' >> "${found}"
+                    harnesses: (. | tojson), engines: ($engines | tojson),
+                    count: length}' >> "${found}"
           done < <(jq -r '.[] | [.repo, .default_branch] | @tsv' \
                      <<< "${MATRIX}")
           matrix="$(jq -cs '.' "${found}")"
@@ -310,6 +435,7 @@ jobs:
       default_branch: '${{ matrix.default_branch }}'
       commit: '${{ matrix.commit }}'
       harnesses: '${{ matrix.harnesses }}'
+      engines: '${{ matrix.engines }}'
       # A dispatch hands fuzz_seconds over as a string, which the
       # called workflow's number input refuses ("Unexpected value");
       # fromJSON turns check-inputs' checked string into a number.
@@ -385,7 +511,9 @@ jobs:
                    | .[0].conclusion // "not run") as $fuzz
                 | ($jobs | map(select(.name == "\($r) / Publish"))
                    | .[0].conclusion // "not run") as $publish
-                | "| `\($r)` | \(.count) | \($fuzz) | \($publish) |"' \
+                | "| `\($r)` | \(.count) " +
+                  "(\((.engines | fromjson) | join(", ")))" +
+                  " | \($fuzz) | \($publish) |"' \
                 <<< "${MATRIX}"
             fi
             if [ -n "${UNREADABLE}" ]; then

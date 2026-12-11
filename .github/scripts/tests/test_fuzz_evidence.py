@@ -160,6 +160,31 @@ def test_fixed_claim_needs_the_input_the_binding_ties_to_the_alert(
     assert case.unproven([ALERT], fixed_by(REAL)) == 0
 
 
+def test_go_failure_closes_only_after_a_bound_input_passes_replay(
+    tmp_path: Path,
+) -> None:
+    """Go failure identities use the shared signed replay binding."""
+    case = Case(tmp_path)
+    alert = {
+        "rule": fc.GO_FAILURE,
+        "path": "pkg/fuzz_test.go",
+        "message": (
+            "Fuzz target pkg/fuzz_test.go:FuzzExample "
+            "reports a failure in pkg/fuzz_test.go"
+        ),
+    }
+    passed: dict[str, object] = {
+        "restored": True,
+        "reported": [],
+        "fixed": [{**alert, "input": REAL}],
+    }
+    assert case.unproven([alert], passed) == 1
+    case.bind([{**alert, "input": REAL}])
+    assert case.unproven([alert], passed) == 0
+    unbound = {**passed, "fixed": [{**alert, "input": HARMLESS}]}
+    assert case.unproven([alert], unbound) == 1
+
+
 def test_forged_or_stale_bindings_prove_nothing(tmp_path: Path) -> None:
     """Only a binding this key signed, for this repository and analysis, counts."""
     case = Case(tmp_path)

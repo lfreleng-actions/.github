@@ -14,27 +14,27 @@ from urllib.parse import quote, unquote
 from fuzz_common import (
     EXIT_REFUSED,
     FINGERPRINT_KEY,
+    GO_PANIC,
     HARNESS_ERROR,
     LINE_BREAK,
     MAX_INPUT_BYTES,
     MAX_SOURCE_BYTES,
-    OUT_OF_MEMORY,
     REPRODUCIBLE,
     RULES,
-    TIMEOUT,
     TOOL_NAME,
     UNCAUGHT,
     Failure,
     RefusalError,
     classify,
     clean_relative,
+    engine_of,
     inside,
     locate,
-    parse_harnesses,
     plain_name,
     read_log,
     read_regular,
 )
+from fuzz_harness import parse_harnesses
 from fuzz_record import (
     Identity,
     Record,
@@ -42,10 +42,14 @@ from fuzz_record import (
     RecordedProcess,
     load_record,
 )
+from fuzz_sarif_go import go_process_failure, go_source_file
+from fuzz_sarif_messages import message
 from fuzz_state import sha1_hex, sha256_hex
 
 if TYPE_CHECKING:
     import argparse
+
+__all__ = ["message"]
 
 
 class Checkout:
@@ -78,19 +82,6 @@ class Checkout:
         """Return whether line exists in a file of the checkout."""
         count = self.line_count(relative)
         return count is not None and 1 <= line <= count
-
-
-def message(rule: str, harness: str, exception: str, function: str) -> str:
-    """Return a result's fixed message wording with its validated fields."""
-    if rule == UNCAUGHT:
-        return (
-            f"Uncaught {exception} in {function}, reached from fuzz harness {harness}"
-        )
-    if rule == TIMEOUT:
-        return f"Input exceeds the time limit in {function}, reached from fuzz harness {harness}"
-    if rule == OUT_OF_MEMORY:
-        return f"Input exceeds the memory limit, reached from fuzz harness {harness}"
-    return f"Fuzz harness {harness} did not run"
 
 
 def require_verdict(
@@ -130,7 +121,7 @@ def new_result(
     fields: dict[str, object] = {"harness": harness}
     if failure.exception:
         fields["exceptionType"] = failure.exception
-    text = message(failure.rule, harness, failure.exception, function)
+    text = message(failure.rule, harness, failure.exception, function, file)
     # A URI, so a name holding '%' or a space decodes back to itself
     # (sarif_fingerprint.py and code scanning both decode it).
     location = {
@@ -154,12 +145,15 @@ def process_failure(
     """Return how a process failed, or None when it passed or merged."""
     if process.phase == "merge":
         return None
-    try:
-        text = read_log(process.log)
-    except OSError as exc:
-        msg = f"cannot read a log of harness {harness.path}"
-        raise RefusalError(msg) from exc
-    failure = classify(text, process.exit_code, timed_out=process.timed_out)
+    if engine_of(harness.path) == "go":
+        failure = go_process_failure(harness, process)
+    else:
+        try:
+            text = read_log(process.log)
+        except OSError as exc:
+            msg = f"cannot read a log of harness {harness.path}"
+            raise RefusalError(msg) from exc
+        failure = classify(text, process.exit_code, timed_out=process.timed_out)
     if failure is not None:
         require_verdict(harness, process, failure)
     return failure
@@ -188,7 +182,7 @@ def recorded_identity(identity: Identity) -> tuple[Failure, str, int, str] | Non
     relative = clean_relative(file)
     if rule not in REPRODUCIBLE or relative is None:
         return None
-    exception = plain_name(exception) if rule == UNCAUGHT else ""
+    exception = plain_name(exception) if rule in {UNCAUGHT, GO_PANIC} else ""
     return Failure(rule, exception), relative, int(line), plain_name(function)
 
 
@@ -289,7 +283,8 @@ def build_results(record: Record, checkout: Checkout) -> Built:
     """
     collector = Collector()
     for harness in record.harnesses:
-        if checkout.line_count(harness.path) is None:
+        target_file = go_source_file(harness.path)
+        if checkout.line_count(target_file) is None:
             msg = f"harness {harness.path} is not a file in the checkout"
             raise RefusalError(msg)
         for process in harness.processes:
@@ -297,7 +292,7 @@ def build_results(record: Record, checkout: Checkout) -> Built:
             if failure is None:
                 continue
             file, line, function = locate(
-                failure, record.root, harness.path, checkout.accepts
+                failure, record.root, target_file, checkout.accepts
             )
             located = (failure, file, line, function)
             collector.add(harness.path, process, located, inherited=False)
@@ -335,7 +330,13 @@ def build_fixed(record: Record) -> list[dict[str, str]]:
                 if located is None:
                     continue
                 failure, file, _, function = located
-                text = message(failure.rule, harness.path, failure.exception, function)
+                text = message(
+                    failure.rule,
+                    harness.path,
+                    failure.exception,
+                    function,
+                    file,
+                )
                 entry = {
                     "rule": failure.rule,
                     "path": file,
