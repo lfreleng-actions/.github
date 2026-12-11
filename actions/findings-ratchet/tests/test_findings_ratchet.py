@@ -838,6 +838,29 @@ def test_absolute_mode_clean_head_passes(run: Callable[..., Outcome]) -> None:
     assert "findings-ratchet (absolute): head 0: pass\n" in out.stdout
 
 
+def test_absolute_path_outside_root_fails_closed(
+    run: Callable[..., Outcome],
+) -> None:
+    """An absolute artifact URI outside the checkout is unusable."""
+    out = run(
+        sarif([result("rule-a", "/etc/passwd")]),
+        sarif([]),
+        extra=["--head-root=/work"],
+    )
+    assert out.code == EXIT_FAIL
+    assert out.outputs["head-count"] == ""
+    assert len(out.commands("error")) == 1
+    assert "outside the checkout" in out.commands("error")[0]
+
+
+def test_markdown_cell_escapes_backslashes_before_pipes(
+    run: Callable[..., Outcome],
+) -> None:
+    """A backslash before a pipe cannot escape the table-cell delimiter."""
+    out = run(sarif([result("rule-a", "a.py", message=r"a\|b")]), sarif([]))
+    assert r"a&#92;\|b" in out.summary
+
+
 RATCHET_STDOUT = """\
 findings-ratchet (ratchet): base 2, head 2, new 1, fixed 1: fail
 ::stop-commands::TOKEN

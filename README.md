@@ -848,19 +848,23 @@ repository's **default-branch** code scanning under the tool name
 `fuzz`, category `fuzz`. It runs daily at 08:00 UTC (`0 8 * * *`),
 after the aislop publisher.
 
+The local `fuzz_log.py` and `fuzz_handover.py` harnesses exercise log
+classification and run-record validation; run either from the root with
+`uv run --with atheris python .github/scripts/tests/<harness> -runs=1000`.
+
 Unlike the zizmor and aislop publishers, which read a repository, a
 fuzzer **executes** the repository and everything it depends on. So
 the token never shares a job with fuzzed code:
 
 <!-- markdownlint-disable MD013 -->
 
-| Job | Trust | Holds | Does |
-| --- | --- | --- | --- |
-| Discover, Find fuzz harnesses | Trusted | The discovery token | Applies the shared scope, then fetches each default-branch head with git and keeps the repositories carrying at least one harness. Records that commit and the harness paths, and executes nothing |
-| Restore saved state, one per repository | **Untrusted** | Nothing | Restores the saved state and evidence binding from the cache and hands them to the fuzz job as one artifact |
-| Fuzz, one per repository | **Untrusted** | Nothing | Installs, replays saved failures, fuzzes, hands over logs and failing inputs as one artifact |
-| Publish, one per repository | Trusted | `FUZZ_SARIF_PAT`, `FUZZ_EVIDENCE_KEY` | Builds SARIF from the handover, fingerprints, stamps, uploads, waits, signs which input reproduced each result |
-| Summarise | Trusted | Nothing beyond the Slack alert's token | Renders the organisation table; alerts on a failed scheduled run |
+| Job                                     | Trust         | Holds                                  | Does                                                                                                                                                                                               |
+| --------------------------------------- | ------------- | -------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Discover, Find fuzz harnesses           | Trusted       | The discovery token                    | Applies the shared scope, then fetches each default-branch head with git and keeps the repositories carrying at least one harness. Records that commit and the harness paths, and executes nothing |
+| Restore saved state, one per repository | **Untrusted** | Nothing                                | Restores the saved state and evidence binding from the cache and hands them to the fuzz job as one artifact                                                                                        |
+| Fuzz, one per repository                | **Untrusted** | Nothing                                | Installs, replays saved failures, fuzzes, hands over logs and failing inputs as one artifact                                                                                                       |
+| Publish, one per repository             | Trusted       | `FUZZ_SARIF_PAT`, `FUZZ_EVIDENCE_KEY`  | Builds SARIF from the handover, fingerprints, stamps, uploads, waits, signs which input reproduced each result                                                                                     |
+| Summarise                               | Trusted       | Nothing beyond the Slack alert's token | Renders the organisation table; alerts on a failed scheduled run                                                                                                                                   |
 
 <!-- markdownlint-enable MD013 -->
 
@@ -913,12 +917,12 @@ inputs that reach it:
 
 <!-- markdownlint-disable MD013 -->
 
-| Failure | Rule ID | Location |
-| --- | --- | --- |
-| Uncaught exception | `fuzz/uncaught-exception` | The deepest frame inside the repository that is not the harness |
-| Input over the time limit | `fuzz/timeout` | The most recent such frame |
-| Input over the memory limit | `fuzz/out-of-memory` | The harness file |
-| Harness did not run | `fuzz/harness-error` | The harness file |
+| Failure                     | Rule ID                   | Location                                                        |
+| --------------------------- | ------------------------- | --------------------------------------------------------------- |
+| Uncaught exception          | `fuzz/uncaught-exception` | The deepest frame inside the repository that is not the harness |
+| Input over the time limit   | `fuzz/timeout`            | The most recent such frame                                      |
+| Input over the memory limit | `fuzz/out-of-memory`      | The harness file                                                |
+| Harness did not run         | `fuzz/harness-error`      | The harness file                                                |
 
 <!-- markdownlint-enable MD013 -->
 

@@ -17,11 +17,11 @@ import posixpath
 import secrets
 import sys
 from collections import Counter
-from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 from urllib.parse import unquote
 
+from ratchet_types import Finding, Key, KeyRow, Options
 from sarif_log import (
     LEVELS,
     SarifError,
@@ -48,55 +48,15 @@ EXIT_FAIL = 1
 WF_DATA = str.maketrans({"%": "%25", "\r": "%0D", "\n": "%0A"})
 WF_PROPERTY = WF_DATA | str.maketrans({":": "%3A", ",": "%2C"})
 MD_CELL = str.maketrans(
-    {"&": "&amp;", "<": "&lt;", ">": "&gt;", "|": "\\|", "`": "\\`"}
+    {
+        "&": "&amp;",
+        "<": "&lt;",
+        ">": "&gt;",
+        "\\": "&#92;",
+        "|": "\\|",
+        "`": "\\`",
+    }
 )
-
-Key = tuple[str, str, str]
-
-
-@dataclass(frozen=True)
-class Finding:
-    """One counted SARIF result."""
-
-    rule: str
-    path: str
-    subject: str
-    line: int | None
-    message: str
-
-    @property
-    def key(self) -> Key:
-        """Return the matching key: rule, path and subject."""
-        return (self.rule, self.path, self.subject)
-
-
-@dataclass(frozen=True)
-class KeyRow:
-    """Counts for one key, with the head findings reported as new."""
-
-    key: Key
-    base: int
-    head: int
-    new_findings: tuple[Finding, ...]
-
-    @property
-    def new(self) -> int:
-        """Return the number of findings the head adds for this key."""
-        return max(0, self.head - self.base)
-
-    @property
-    def fixed(self) -> int:
-        """Return the number of findings the head removes for this key."""
-        return max(0, self.base - self.head)
-
-
-@dataclass(frozen=True)
-class Options:
-    """Settings shared by both sides of the comparison."""
-
-    tool: str
-    levels: frozenset[str]
-    exclude: frozenset[str]
 
 
 def wf_escape(text: str) -> str:
@@ -128,6 +88,15 @@ def normalise_path(uri: str, root: str) -> str:
     if not path:
         return ""
     path = posixpath.normpath(path)
+    if path.startswith("/"):
+        if root == "/":
+            return path.lstrip("/")
+        if root and path.startswith(root + "/"):
+            return path[len(root) + 1 :]
+        if root and path == root:
+            return ""
+        msg = f"artifact URI {uri!r} resolves outside the checkout"
+        raise SarifError(msg)
     if root:
         if path == root:
             return ""
@@ -161,7 +130,7 @@ def extract(log: dict[str, object], root: str, options: Options) -> list[Finding
     or a counted aislop dependency result names no package.
     """
     root = root.removeprefix("file://").replace("\\", "/")
-    root = posixpath.normpath(root).rstrip("/") if root else ""
+    root = posixpath.normpath(root) if root else ""
     findings: list[Finding] = []
     for run_obj in as_list(log.get("runs")):
         run = as_dict(run_obj)

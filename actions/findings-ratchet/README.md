@@ -40,6 +40,14 @@ with an error, writing no outputs, on an older one. The script and the
 `sarif_log.py` module beside it that reads and validates the reports
 need nothing beyond the standard library.
 
+The `tests/fuzz_ratchet.py` harness exercises SARIF validation,
+finding extraction, path normalisation and output rendering. Run it
+from the repository root with:
+
+```bash
+uv run --with atheris python actions/findings-ratchet/tests/fuzz_ratchet.py -runs=1000
+```
+
 ## Inputs
 
 <!-- markdownlint-disable MD013 -->
