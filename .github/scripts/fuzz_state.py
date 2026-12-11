@@ -7,10 +7,12 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import shutil
 import stat
+from collections import deque
 from pathlib import Path
-from typing import cast
+from typing import TYPE_CHECKING, cast
 
 from fuzz_common import (
     EVIDENCE,
@@ -28,6 +30,21 @@ from fuzz_common import (
 )
 from fuzz_go import GO_EXECUTED
 from fuzz_record import parse_identities
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
+
+_LOG_LINE_LIMIT = 16 << 10
+_GO_LOG_HEAD_LIMIT = 64 << 10
+_GO_LOG_TAIL_LIMIT = 64 << 10
+_GO_CRASH_STACK_LIMIT = 256 << 10
+_GO_CALLBACK_LIMIT = 64 << 10
+_GO_DIAGNOSTIC_LIMIT = 16 << 10
+_GO_INPUT_RUN = re.compile(r"=== RUN   (Fuzz[A-Z][A-Za-z0-9_]*)/([0-9a-fA-F]{40})")
+_GO_INPUT_VERDICT = re.compile(
+    r"^[ \t]*--- (?:PASS|FAIL|SKIP): (Fuzz[A-Z][A-Za-z0-9_]*)/"
+    r"([0-9a-fA-F]{40})(?: .*)?"
+)
 
 
 def fuzz_budget(count: int, seconds: int, total: int = TOTAL_SECONDS) -> int:
@@ -210,17 +227,218 @@ def save_evidence(directory: Path, evidence: dict[str, list[list[str]]]) -> None
     _ = (directory / EVIDENCE).write_text(json.dumps(kept), encoding="utf-8")
 
 
-def truncate_log(path: Path) -> None:
-    """Keep only the last LOG_LIMIT bytes of a log."""
+class _GoLogCompactor:
+    """Select bounded Go test markers and traceback frames."""
+
+    def __init__(self) -> None:
+        """Initialize line selections and traceback state."""
+        self.selected: dict[int, bytes] = {}
+        self.used = {
+            "head": 0,
+            "tail": 0,
+            "crash": 0,
+            "callback": 0,
+            "diagnostic": 0,
+            "progress": 0,
+            "run": 0,
+            "verdict": 0,
+        }
+        self.limits = {
+            "head": _GO_LOG_HEAD_LIMIT,
+            "tail": _GO_LOG_TAIL_LIMIT,
+            "crash": _GO_CRASH_STACK_LIMIT,
+            "callback": _GO_CALLBACK_LIMIT,
+            "diagnostic": _GO_DIAGNOSTIC_LIMIT,
+            "progress": _LOG_LINE_LIMIT,
+            "run": _GO_DIAGNOSTIC_LIMIT,
+            "verdict": _GO_DIAGNOSTIC_LIMIT,
+        }
+        self.tail: deque[tuple[int, bytes]] = deque()
+        self.input_runs: dict[tuple[str, str], tuple[int, bytes]] = {}
+        self.input_runs_size = 0
+        self.tail_size = 0
+        self.head_size = 0
+        self.go_log = False
+        self.last_progress: tuple[int, bytes] | None = None
+        self.panic_seen = False
+        self.crash_started = False
+        self.crash_active = False
+        self.block_header: tuple[int, bytes] | None = None
+        self.previous: deque[tuple[int, bytes]] = deque(maxlen=2)
+        self.callback_remaining = 0
+
+    def retain(self, category: str, index: int, line: bytes) -> None:
+        """Add one line while respecting its category's byte limit."""
+        line = line[:_LOG_LINE_LIMIT]
+        if not line.endswith(b"\n"):
+            line += b"\n"
+        if self.used[category] + len(line) > self.limits[category]:
+            return
+        self.used[category] += len(line)
+        self.selected.setdefault(index, line)
+
+    def observe_basics(self, index: int, line: bytes, text: str) -> None:
+        """Keep the log boundaries, run marker, and diagnostic lines."""
+        line_text = text.rstrip("\r\n")
+        if self.head_size < _GO_LOG_HEAD_LIMIT:
+            self.retain("head", index, line)
+            self.head_size += len(line)
+        self.tail.append((index, line))
+        self.tail_size += len(line)
+        while self.tail_size > _GO_LOG_TAIL_LIMIT and self.tail:
+            _, removed = self.tail.popleft()
+            self.tail_size -= len(removed)
+        if text.startswith("=== RUN   Fuzz"):
+            self.go_log = True
+            self.retain("run", index, line)
+        if GO_EXECUTED.search(text) is not None:
+            self.go_log = True
+            self.last_progress = (index, line)
+        self.observe_input_verdict(index, line, line_text)
+        if text.startswith(("panic: ", "fatal error: ")):
+            self.panic_seen = True
+            self.retain("diagnostic", index, line)
+        if text.startswith(
+            (
+                "fatal error: runtime: out of memory",
+                "runtime: out of memory",
+                "fatal error: out of memory",
+            )
+        ):
+            self.retain("diagnostic", index, line)
+        if line_text.lstrip(" \t").startswith(
+            "Failing input written to testdata/fuzz/"
+        ):
+            self.go_log = True
+            self.retain("diagnostic", index, line)
+
+    def observe_input_verdict(self, index: int, line: bytes, text: str) -> None:
+        """Retain matching named Go input markers in their original order."""
+        input_run = _GO_INPUT_RUN.fullmatch(text)
+        if input_run is not None:
+            key = (input_run[1], input_run[2].lower())
+            if (
+                key not in self.input_runs
+                and self.input_runs_size + len(line) <= self.limits["verdict"]
+            ):
+                self.input_runs[key] = (index, line)
+                self.input_runs_size += len(line)
+        verdict = _GO_INPUT_VERDICT.fullmatch(text)
+        if verdict is not None:
+            run = self.input_runs.pop((verdict[1], verdict[2].lower()), None)
+            if run is not None:
+                self.input_runs_size -= len(run[1])
+                if (
+                    self.used["verdict"] + len(run[1]) + len(line)
+                    <= (self.limits["verdict"])
+                ):
+                    self.retain("verdict", *run)
+                    self.retain("verdict", index, line)
+
+    def observe_stack(self, index: int, line: bytes, text: str) -> None:
+        """Keep the crash stack and callback frame context."""
+        if text.startswith("goroutine "):
+            self.start_stack(index, line)
+        else:
+            self.continue_stack(index, line, text)
+            self.previous.append((index, line))
+
+    def start_stack(self, index: int, line: bytes) -> None:
+        """Begin a goroutine block and capture the first post-panic stack."""
+        self.go_log = True
+        self.crash_active = False
+        self.block_header = (index, line)
+        self.previous.clear()
+        if self.panic_seen and not self.crash_started:
+            self.crash_started = True
+            self.crash_active = True
+            self.retain("crash", index, line)
+        self.previous.append((index, line))
+        self.callback_remaining = 0
+
+    def continue_stack(self, index: int, line: bytes, text: str) -> None:
+        """Capture a bounded crash stack and relevant callback frames."""
+        if self.crash_active:
+            if text.startswith("created by "):
+                self.crash_active = False
+            else:
+                self.retain("crash", index, line)
+        if self.callback_remaining:
+            self.retain("callback", index, line)
+            self.callback_remaining -= 1
+        if (
+            "testing.(*F).Fuzz.func" in text
+            or "testing.fRunner" in text
+            or "testing.tRunner" in text
+        ):
+            self.capture_callback(index, line)
+
+    def capture_callback(self, index: int, line: bytes) -> None:
+        """Retain the dispatcher or testing runner with adjacent frames."""
+        if self.block_header is not None:
+            self.retain("callback", *self.block_header)
+        for prior_index, prior_line in self.previous:
+            self.retain("callback", prior_index, prior_line)
+        self.retain("callback", index, line)
+        self.callback_remaining = 2
+
+    def finish(self) -> bytes | None:
+        """Join selected lines in order, or return None for non-Go logs."""
+        if not self.go_log:
+            return None
+        if self.last_progress is not None:
+            self.retain("progress", *self.last_progress)
+        for index, line in self.tail:
+            self.retain("tail", index, line)
+        output = bytearray()
+        previous_index: int | None = None
+        for index, line in sorted(self.selected.items()):
+            if previous_index is not None and index > previous_index + 1:
+                output.extend(b"... log truncated ...\n")
+            if len(output) + len(line) > LOG_LIMIT:
+                break
+            output.extend(line)
+            previous_index = index
+        return bytes(output)
+
+
+def _bounded_log_lines(path: Path) -> Iterator[tuple[int, bytes]]:
+    """Yield numbered log lines without retaining overlong lines."""
+    with path.open("rb") as handle:
+        index = 0
+        while raw := handle.readline(_LOG_LINE_LIMIT + 1):
+            line = raw[:_LOG_LINE_LIMIT]
+            if len(raw) > _LOG_LINE_LIMIT and not raw.endswith(b"\n"):
+                while raw and not raw.endswith(b"\n"):
+                    raw = handle.readline(_LOG_LINE_LIMIT + 1)
+            if not line.endswith(b"\n"):
+                line += b"\n"
+            yield index, line
+            index += 1
+
+
+def _compact_go_log(path: Path) -> bytes | None:
+    """Keep bounded Go traceback evidence alongside the beginning and end."""
+    compactor = _GoLogCompactor()
+    for index, line in _bounded_log_lines(path):
+        compactor.observe_basics(index, line, line.decode("utf-8", errors="replace"))
+        compactor.observe_stack(index, line, line.decode("utf-8", errors="replace"))
+    return compactor.finish()
+
+
+def truncate_log(path: Path, engine: str) -> None:
+    """Keep bounded Go traceback evidence or the Python log's tail."""
     if path.stat().st_size > LOG_LIMIT:
-        data = read_regular(path, LOG_LIMIT, tail=True)
+        data = _compact_go_log(path) if engine == "go" else None
+        if data is None:
+            data = read_regular(path, LOG_LIMIT, tail=True)
         _ = path.write_bytes(data)
 
 
-def executed_units(text: str) -> int:
-    """Return the last input count reported by either fuzz engine, or 0."""
+def executed_units(text: str, engine: str) -> int:
+    """Return the last input count reported by the selected fuzz engine."""
     found = EXECUTED.findall(text)
-    go_found = GO_EXECUTED.findall(text)
-    if go_found:
-        return int(cast("str", go_found[-1]))
+    if engine == "go":
+        go_found = GO_EXECUTED.findall(text)
+        return int(cast("str", go_found[-1])) if go_found else 0
     return int(cast("str", found[-1])) if found else 0

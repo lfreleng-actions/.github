@@ -19,12 +19,14 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import unittest
 from pathlib import Path
 from typing import cast
 
 WORKFLOWS = Path(__file__).resolve().parents[2] / "workflows"
 CALLER = WORKFLOWS / "fuzz-sarif-publish.yaml"
 REPOSITORY = WORKFLOWS / "fuzz-sarif-repository.yaml"
+AGENT_SCRIPTS = WORKFLOWS / "agent-scripts.yaml"
 PINNED = re.compile(r"[\w.-]+/[\w./-]+@[0-9a-f]{40}")
 TOOLS = ".fuzz-tools/.github/scripts/"
 Node = dict[str, object]
@@ -210,12 +212,46 @@ def test_only_the_fuzz_job_runs_harnesses() -> None:
     for path in (CALLER, REPOSITORY):
         for name, job in jobs(path).items():
             body = text(job)
+            invocations = [
+                step
+                for step in steps(job)
+                if re.search(r"(?m)^\s*fuzz\s*$", str(step.get("run", "")))
+                and re.search(
+                    r'"\$\{PYTHON\}"\s+-I\s+"\$\{SCRIPT\}"'
+                    r'\s+"\$\{args\[@\]\}"',
+                    str(step.get("run", "")),
+                )
+            ]
+            should_fuzz = path == REPOSITORY and name == "fuzz"
+            assert len(invocations) == int(should_fuzz), name
             runs_code = (
                 "uv sync" in body
-                or re.search(r"\bfuzz \\", body)
+                or bool(invocations)
                 or re.search(r"(?m)^\s*go (?:mod|test)\b", body)
             )
-            assert bool(runs_code) == (path == REPOSITORY and name == "fuzz"), name
+            assert bool(runs_code) == should_fuzz, name
+
+
+def test_ci_runs_native_go_contract_tests() -> None:
+    """CI installs Go 1.26 and opts into the real Go end-to-end tests."""
+    test_job = jobs(AGENT_SCRIPTS)["test"]
+    test_steps = steps(test_job)
+    [setup] = [
+        step for step in test_steps if step.get("name") == "Set up Go for native tests"
+    ]
+    assert re.fullmatch(r"[\w.-]+/[\w./-]+@[0-9a-f]{40}", str(setup["uses"]))
+    assert re.search(
+        r"actions/setup-go@[0-9a-f]{40}\s+# v[0-9]",
+        AGENT_SCRIPTS.read_text(encoding="utf-8"),
+    )
+    setup_with = cast("Node", setup["with"])
+    assert setup_with["go-version"] == "1.26.0"
+    assert setup_with["cache"] == "false"
+    [contract_tests] = [
+        step for step in test_steps if step.get("name") == "Run the contract tests"
+    ]
+    env = cast("dict[str, str]", contract_tests["env"])
+    assert env["FUZZ_E2E_GO"] == "true"
 
 
 def test_go_setup_isolated_to_fuzz_and_verified_without_a_cache() -> None:
@@ -267,7 +303,9 @@ def test_selection_finds_mixed_go_and_python_targets_with_git_alone() -> None:
     jq = shutil.which("jq")
     assert git is not None
     assert bash is not None
-    assert jq is not None
+    if jq is None:
+        msg = "jq is not installed"
+        raise unittest.SkipTest(msg)
     with tempfile.TemporaryDirectory() as temporary:
         base = Path(temporary)
         org = base / "org"

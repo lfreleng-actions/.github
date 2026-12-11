@@ -1126,13 +1126,13 @@ Dependabot, in
    `GOTOOLCHAIN=local`, `GOWORK=off`, `GOFLAGS=-mod=readonly`,
    `CGO_ENABLED=0`, `GOENV=off` and `GOPROXY=off` after downloading modules.
    It sets no build tags and does not use `-trimpath`.
-   From the root, with `<dir>` as `./<package dir>` or `.`:
+   From `<package dir>` (or the repository root for `.`), run:
    - Fuzz:
 
      ```sh
      go test -run='^$' -fuzz='^FuzzXxx$' -fuzztime=<n>s \
        -fuzzminimizetime=30s -parallel=1 -vet=off \
-       -exec='prlimit --as=2147483648 --' <dir>
+       -exec='prlimit --as=2147483648 --' .
      ```
 
    - Replay one input placed at
@@ -1140,7 +1140,7 @@ Dependabot, in
 
      ```sh
      go test -run='^FuzzXxx$/^<sha1>$' -count=1 -v -vet=off \
-       -timeout=10s -exec='prlimit --as=2147483648 --' <dir>
+       -timeout=10s -exec='prlimit --as=2147483648 --' .
      ```
 
 3. **Seeds.** The `f.Add` values and the `go test fuzz v1` files in

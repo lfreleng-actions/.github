@@ -21,6 +21,7 @@ from unittest import mock
 import fuzz_common as fc
 import fuzz_publish as fp
 import fuzz_runner as fr
+import fuzz_runner_go_corpus as frgc
 import fuzz_state as fs
 
 HARNESS = "fuzz/fuzz_fake.py"
@@ -117,12 +118,14 @@ def fuzzer(tmp_path: Path, plan: bytes = b"", source: Path | None = None) -> fr.
 def go_fuzzer(tmp_path: Path, plan: bytes = b"") -> fr.Fuzzer:
     """Return a Go Fuzzer driven by a plan-based temporary executable."""
     root = repository(tmp_path / "go-repo")
-    (root / GO_FILE).write_text("package pkg\n\n\n\n\n", encoding="utf-8")
+    (root / "pkg" / "fuzz_test.go").write_text(
+        "package pkg\n\n\n\n\n", encoding="utf-8"
+    )
     source = tmp_path / "go-source"
     (source / "pkg").mkdir(parents=True)
     (source / GO_FILE).write_text("package pkg\n\n\n\n\n", encoding="utf-8")
     if plan:
-        _ = (root / "go-plan").write_bytes(plan)
+        _ = (root / "pkg" / "go-plan").write_bytes(plan)
     go = tmp_path / "go"
     _ = go.write_text(
         textwrap.dedent(
@@ -137,8 +140,11 @@ def go_fuzzer(tmp_path: Path, plan: bytes = b"") -> fr.Fuzzer:
 
             root = Path.cwd()
             args = sys.argv[1:]
+            if args[:1] in (["list"], ["test"]):
+                with (root / "go-invocations").open("a", encoding="utf-8") as handle:
+                    handle.write(f"CWD {root} ARGS {json.dumps(args)}\\n")
             if args[:2] == ["env", "GOVERSION"]:
-                print("go1.25.0")
+                print("go1.20.14")
             elif args[:1] == ["list"]:
                 print("example.com/repo/pkg")
             elif args[:1] == ["test"] and any(a.startswith("-fuzz=") for a in args):
@@ -147,7 +153,7 @@ def go_fuzzer(tmp_path: Path, plan: bytes = b"") -> fr.Fuzzer:
                 plan = root / "go-plan"
                 if plan.exists():
                     data = plan.read_bytes()
-                    directory = root / "pkg/testdata/fuzz/FuzzFake"
+                    directory = root / "testdata/fuzz/FuzzFake"
                     directory.mkdir(parents=True, exist_ok=True)
                     name = hashlib.sha256(data).hexdigest()[:16]
                     (directory / name).write_bytes(data)
@@ -155,12 +161,13 @@ def go_fuzzer(tmp_path: Path, plan: bytes = b"") -> fr.Fuzzer:
                     sys.exit(1)
             elif args[:1] == ["test"]:
                 print("ARGS " + json.dumps(args))
+                print("GOTRACEBACK " + os.environ.get("GOTRACEBACK", ""))
                 pattern = next(a[5:] for a in args if a.startswith("-run="))
                 name = pattern.split("/")[-1].removeprefix("^").removesuffix("$")
-                data = (root / "pkg/testdata/fuzz/FuzzFake" / name).read_bytes()
+                data = (root / "testdata/fuzz/FuzzFake" / name).read_bytes()
                 print(f"=== RUN   FuzzFake/{name}")
                 if b"fail" in data:
-                    print("    fuzz_test.go:5: t.Error")
+                    print(f"    {root}/fuzz_test.go:5: t.Error")
                     print(f"--- FAIL: FuzzFake/{name} (0.00s)")
                     sys.exit(1)
                 if b"panic" in data:
@@ -168,7 +175,7 @@ def go_fuzzer(tmp_path: Path, plan: bytes = b"") -> fr.Fuzzer:
                     print("goroutine 8 [running]:")
                     print(
                         f"example.com/repo/pkg.FuzzFake.func1(0x0)\\t"
-                        f"{root}/pkg/fuzz_test.go:2 +0x1"
+                        f"{root}/fuzz_test.go:2 +0x1"
                     )
                     print(
                         f"testing.(*F).Fuzz.func1(0x0)\\t"
@@ -180,7 +187,7 @@ def go_fuzzer(tmp_path: Path, plan: bytes = b"") -> fr.Fuzzer:
                     print("goroutine 8 [running]:")
                     print(
                         f"example.com/repo/pkg.FuzzFake.func1(0x0)\\t"
-                        f"{root}/pkg/fuzz_test.go:2 +0x1"
+                        f"{root}/fuzz_test.go:2 +0x1"
                     )
                     sys.exit(1)
                 if b"skip" in data:
@@ -657,9 +664,34 @@ def test_go_fuzz_confirms_and_saves_new_failure(tmp_path: Path) -> None:
         "-parallel=1",
         "-vet=off",
         "-exec=prlimit --as=2147483648 --",
-        "./pkg",
+        ".",
     ]
+    assert (
+        f"CWD {runner.root / 'pkg'}"
+        in (runner.root / "pkg" / "go-invocations").read_text()
+    )
     assert fs.sha256_hex(data)[:16] != name[:16]
+
+
+def test_go_commands_run_in_exact_package_directory(tmp_path: Path) -> None:
+    """Go package patterns cannot expand a path containing literal dots."""
+    runner = go_fuzzer(tmp_path)
+    package = runner.root / "api...v2"
+    package.mkdir()
+    (package / "fuzz_test.go").write_text("package pkg\n", encoding="utf-8")
+    (package / "apiWildcardv2").mkdir()
+    source_package = runner.source / "api...v2"
+    source_package.mkdir()
+    (source_package / "fuzz_test.go").write_text("package pkg\n", encoding="utf-8")
+    runner.harness("api...v2/fuzz_test.go:FuzzFake", 1, tmp_path / "state")
+
+    invocations = (package / "go-invocations").read_text().splitlines()
+    assert len(invocations) == 2
+    for invocation in invocations:
+        cwd, args = invocation.split(" ARGS ", 1)
+        command = json.loads(args)
+        assert command[-1] == "."
+        assert cwd == f"CWD {package}"
 
 
 def test_go_fuzz_skips_unmarked_corpus_directories(tmp_path: Path) -> None:
@@ -706,6 +738,216 @@ def test_go_missing_marked_failure_input_refuses_handover(tmp_path: Path) -> Non
     with mock.patch.object(runner.go_runner, "_run_fuzz", return_value={expected}):
         run = runner.harness(GO_TARGET, 1, state)
     assert run.unretained
+
+
+def test_go_fuzz_ignores_crash_markers_for_other_targets(tmp_path: Path) -> None:
+    """Only active-target crash markers can trigger a corpus replay."""
+    runner = go_fuzzer(tmp_path)
+    run = fr.HarnessRun(GO_TARGET, 1)
+    state = tmp_path / "state"
+    (state / "corpus").mkdir(parents=True)
+    output = (
+        "Failing input written to testdata/fuzz/FuzzFake/"
+        + "a" * 16
+        + "\nFailing input written to testdata/fuzz/FuzzOther/"
+        + "b" * 16
+        + "\n"
+    )
+    probe = fr.Process("fuzz", "logs/probe.log", 0, timed_out=False)
+    process = fr.Process("fuzz", "logs/fuzz.log", 1, timed_out=False)
+    with (
+        mock.patch.object(
+            runner.go_runner,
+            "run",
+            side_effect=[
+                (probe, "example.com/repo/pkg\n"),
+                (process, output),
+            ],
+        ),
+        mock.patch.object(runner.go_runner, "_confirm_failures") as confirm,
+    ):
+        runner.go_runner.fuzz(run, state, set(), {})
+    assert confirm.call_args.args[-1] == {"a" * 16}
+
+
+def test_go_large_log_preserves_crash_classification_evidence(tmp_path: Path) -> None:
+    """A bounded Go log retains its input marker and both relevant stacks."""
+    name = "a" * 40
+    log = tmp_path / "large-go.log"
+    source = str(tmp_path / "target/pkg/fuzz_test.go")
+    log.write_text(
+        f"=== RUN   FuzzFake/{name}\n"
+        "panic: runtime error: index out of range\n"
+        "goroutine 8 [running]:\n"
+        "example.com/pkg.crash(0x0)\n"
+        f"\t{source}:9 +0x1\n"
+        + ("noise from a long traceback\n" * (fc.LOG_LIMIT // 20))
+        + "goroutine 9 [chan receive]:\n"
+        "example.com/pkg.FuzzFake.func1(0x0)\n"
+        f"\t{source}:7 +0x1\n"
+        "testing.(*F).Fuzz.func1(0x0)\n"
+        f"\t{tmp_path}/go/src/testing/fuzz.go:123 +0x1\n",
+        encoding="utf-8",
+    )
+
+    fs.truncate_log(log, "go")
+    assert log.stat().st_size <= fc.LOG_LIMIT
+    failure = fc.classify_go(
+        fc.read_log(log),
+        1,
+        timed_out=False,
+        target=GO_TARGET,
+        name=name,
+    )
+    assert failure == fc.Failure(
+        fc.GO_PANIC,
+        "IndexOutOfRange",
+        (
+            fc.Frame(
+                source,
+                9,
+                "example.com/pkg.crash(0x0)",
+            ),
+        ),
+    )
+
+
+def test_go_large_log_preserves_named_input_verdict(tmp_path: Path) -> None:
+    """A replay's named verdict survives when it falls outside the tail."""
+    name = "a" * 40
+    log = tmp_path / "large-go-replay.log"
+    run = f"=== RUN   FuzzFake/{name}\n"
+    verdict = f"\t--- PASS: FuzzFake/{name} (0.00s)\n"
+    log.write_text(run + ("noise\n" * (fc.LOG_LIMIT // 8)) + verdict)
+
+    fs.truncate_log(log, "go")
+    compacted = fc.read_log(log)
+
+    assert compacted.index(run.rstrip()) < compacted.index(verdict.rstrip())
+    assert (
+        fc.classify_go(
+            compacted,
+            0,
+            timed_out=False,
+            target=GO_TARGET,
+            name=name,
+        )
+        is None
+    )
+
+
+def test_go_large_log_preserves_the_final_execution_count(tmp_path: Path) -> None:
+    """Progress alone identifies a Go campaign and survives compaction."""
+    progress = "fuzz: elapsed: 300s, execs: 123 (123/sec)\n"
+    log = tmp_path / "large-go-progress.log"
+    log.write_text(
+        "noise\n" * (fc.LOG_LIMIT // 8)
+        + progress
+        + ("more noise\n" * (fc.LOG_LIMIT // 8)),
+        encoding="utf-8",
+    )
+
+    fs.truncate_log(log, "go")
+    compacted = fc.read_log(log)
+
+    assert log.stat().st_size <= fc.LOG_LIMIT
+    assert progress in compacted
+    assert fs.executed_units(compacted, "go") == 123
+
+
+def test_go_large_log_preserves_crash_marker(tmp_path: Path) -> None:
+    """A compacted failed campaign retains its marker for replay classification."""
+    marker = "Failing input written to testdata/fuzz/FuzzFake/abcdef0123456789\n"
+    log = tmp_path / "large-go-crash-marker.log"
+    log.write_text(marker + ("noise\n" * (fc.LOG_LIMIT // 8)), encoding="utf-8")
+
+    fs.truncate_log(log, "go")
+    compacted = fc.read_log(log)
+
+    assert marker in compacted
+    assert (
+        fc.classify_go(
+            compacted,
+            1,
+            timed_out=False,
+            target=GO_TARGET,
+            name=None,
+        )
+        is None
+    )
+
+
+def test_go_large_log_preserves_indented_crash_marker_in_middle(
+    tmp_path: Path,
+) -> None:
+    """A whitespace-prefixed crash marker survives between log boundaries."""
+    marker = " \tFailing input written to testdata/fuzz/FuzzFake/abcdef0123456789\n"
+    noise = "unrelated output that should be compacted\n"
+    log = tmp_path / "large-go-indented-crash-marker.log"
+    repetitions = fc.LOG_LIMIT // len(noise)
+    log.write_text(
+        noise * repetitions + marker + noise * repetitions,
+        encoding="utf-8",
+    )
+
+    fs.truncate_log(log, "go")
+    compacted = fc.read_log(log)
+
+    assert log.stat().st_size <= fc.LOG_LIMIT
+    assert marker in compacted
+
+
+def test_go_large_log_preserves_f_runner_setup_frames(tmp_path: Path) -> None:
+    """A compacted replay keeps fRunner and its adjacent target frames."""
+    log = tmp_path / "large-go-setup-timeout.log"
+    target_file = str(tmp_path / "target/pkg/fuzz_test.go")
+    noise = "unrelated(0x0)\n\t/tmp/unrelated.go:1 +0x1\n"
+    repetitions = fc.LOG_LIMIT // len(noise)
+    log.write_text(
+        "panic: test timed out after 10s\n"
+        "goroutine 8 [running]:\n" + noise * repetitions + "goroutine 9 [running]:\n"
+        "example.com/pkg.FuzzFake(0x0)\n"
+        f"\t{target_file}:9 +0x1\n"
+        "testing.fRunner(0x0)\n"
+        f"\t{tmp_path}/go/src/testing/fuzz.go:123 +0x1\n"
+        "testing.tRunner(0x0)\n"
+        f"\t{tmp_path}/go/src/testing/testing.go:100 +0x1\n" + noise * repetitions,
+        encoding="utf-8",
+    )
+
+    fs.truncate_log(log, "go")
+    compacted = fc.read_log(log)
+    failure = fc.classify_go(
+        compacted,
+        1,
+        timed_out=False,
+        target=GO_TARGET,
+        name="a" * 40,
+    )
+
+    assert "testing.fRunner" in compacted
+    assert failure is not None
+    assert failure.rule == fc.TIMEOUT
+    assert fc.Frame(target_file, 9, "example.com/pkg.FuzzFake(0x0)") in failure.frames
+
+
+def test_executed_units_uses_the_selected_engine() -> None:
+    """Python stats remain authoritative when logs also contain Go output."""
+    log = "stat::number_of_executed_units: 12\nfuzz: elapsed: 1s, execs: 34 (34/sec)\n"
+
+    assert fs.executed_units(log, "python") == 12
+    assert fs.executed_units(log, "go") == 34
+
+
+def test_python_large_log_uses_tail_without_go_compaction(tmp_path: Path) -> None:
+    """Oversized Python logs keep the fast direct tail-read path."""
+    log = tmp_path / "large-python.log"
+    log.write_bytes(b"x" * (fc.LOG_LIMIT + 1) + b"tail")
+
+    with mock.patch.object(fs, "_compact_go_log", side_effect=AssertionError):
+        fs.truncate_log(log, "python")
+
+    assert log.read_bytes() == b"x" * (fc.LOG_LIMIT - 4) + b"tail"
 
 
 def test_go_replay_refuses_a_symlinked_testdata_component(tmp_path: Path) -> None:
@@ -839,6 +1081,7 @@ def test_go_single_input_verdicts_cover_pass_skip_failure_panic_and_timeout(
         found = runner.signature(run, text, process, name=fs.sha1_hex(replayed))
         assert (found.signature[0] if found else None) == expected
         command = json.loads(text.split("ARGS ", 1)[1].splitlines()[0])
+        assert "GOTRACEBACK all" in text
         assert command == [
             "test",
             f"-run=^FuzzFake$/^{fs.sha1_hex(data)}$",
@@ -847,8 +1090,12 @@ def test_go_single_input_verdicts_cover_pass_skip_failure_panic_and_timeout(
             "-vet=off",
             "-timeout=10s",
             "-exec=prlimit --as=2147483648 --",
-            "./pkg",
+            ".",
         ]
+        assert (
+            f"CWD {runner.root / 'pkg'}"
+            in (runner.root / "pkg" / "go-invocations").read_text()
+        )
 
 
 def test_mixed_engines_share_one_fuzz_budget(tmp_path: Path) -> None:
@@ -902,6 +1149,67 @@ def test_go_corpus_resets_when_it_exceeds_the_bound(tmp_path: Path) -> None:
     assert run.processes == []
 
 
+def test_go_restored_corpus_is_bounded_before_cache_seeding(tmp_path: Path) -> None:
+    """Oversized restored state never reaches Go's native fuzz cache."""
+    runner = go_fuzzer(tmp_path)
+    state = tmp_path / "state"
+    corpus = state / "corpus"
+    corpus.mkdir(parents=True)
+    (corpus / "seed").write_bytes(b'go test fuzz v1\n[]byte("seed")\n')
+
+    with mock.patch.object(fr, "MAX_CORPUS_FILES", 0):
+        runner.harness(GO_TARGET, 1, state)
+
+    cache = tmp_path / "gocache/fuzz/example.com/repo/pkg/FuzzFake"
+    assert not (cache / "seed").exists()
+    assert list(corpus.iterdir()) == []
+
+
+def test_go_native_corpus_is_bounded_before_export(tmp_path: Path) -> None:
+    """An oversized native cache is discarded without duplicating it in state."""
+    runner = go_fuzzer(tmp_path)
+    state = tmp_path / "state"
+    failures = state / "failures"
+    failures.mkdir(parents=True)
+    failure = failures / "confirmed"
+    failure.write_bytes(b"confirmed failure")
+    corpus = state / "corpus"
+    corpus.mkdir()
+    (corpus / "old").write_bytes(b'go test fuzz v1\n[]byte("old")\n')
+    cache = tmp_path / "gocache/fuzz/example.com/repo/pkg/FuzzFake"
+    cache.mkdir(parents=True)
+    valid = b'go test fuzz v1\n[]byte("new")\n'
+    (cache / "one").write_bytes(valid)
+    (cache / "two").write_bytes(valid)
+
+    with mock.patch.object(frgc, "MAX_CORPUS_FILES", 1):
+        runner.go_runner.fuzz(fr.HarnessRun(GO_TARGET, 1), state, set(), {})
+
+    assert list(corpus.iterdir()) == []
+    assert failure.read_bytes() == b"confirmed failure"
+
+
+def test_go_native_corpus_byte_bound_applies_before_export(tmp_path: Path) -> None:
+    """An overlarge Go cache is not copied into persistent state."""
+    runner = go_fuzzer(tmp_path)
+    corpus = tmp_path / "state" / "corpus"
+    corpus.mkdir(parents=True)
+    (corpus / "old").write_bytes(b'go test fuzz v1\n[]byte("old")\n')
+    cache = tmp_path / "gocache/fuzz/example.com/repo/pkg/FuzzFake"
+    cache.mkdir(parents=True)
+    (cache / "new").write_bytes(b'go test fuzz v1\n[]byte("new")\n')
+
+    with mock.patch.object(frgc, "MAX_CORPUS_BYTES", 1):
+        runner.go_runner.fuzz(
+            fr.HarnessRun(GO_TARGET, 1),
+            corpus.parent,
+            set(),
+            {},
+        )
+
+    assert list(corpus.iterdir()) == []
+
+
 def test_go_cli_records_go_version_and_requires_engine_arguments(
     tmp_path: Path,
 ) -> None:
@@ -928,7 +1236,7 @@ def test_go_cli_records_go_version_and_requires_engine_arguments(
     )
     assert code == 0
     record = cast("dict[str, object]", json.loads((output / "record.json").read_text()))
-    assert record["go"] == "go1.25.0"
+    assert record["go"] == "go1.20.14"
     assert record["python"] == fc.PLACEHOLDER
     assert record["atheris"] == fc.PLACEHOLDER
 

@@ -668,6 +668,223 @@ def test_go_classifier_requires_a_real_fuzz_or_single_input_verdict() -> None:
         )
         is None
     )
+    for outcome in ("PASS", "SKIP"):
+        assert (
+            fc.classify_go(
+                f"=== RUN   FuzzParser/{'a' * 40}\n"
+                f"--- {outcome}: FuzzParser/{'a' * 40} (0.00s)\n",
+                0,
+                timed_out=False,
+                target=GO_TARGET,
+                name="a" * 40,
+            )
+            is None
+        )
+
+
+def test_go_timeout_uses_the_target_setup_frame_before_callback_dispatch() -> None:
+    """Setup timeouts point to the fuzz target even without a callback frame."""
+    name = "a" * 40
+    log = (
+        f"=== RUN   FuzzParser/{name}\n"
+        "panic: test timed out after 10s\n"
+        "goroutine 1 gp=0xc000 m=0 mp=0xc001 [running]:\n"
+        "example.com/pkg.FuzzParser(0xc002)\n"
+        f"\t{ROOT}/pkg/parser_test.go:3 +0x1 "
+        "fp=0xc003 sp=0xc004 pc=0xc005\n"
+    )
+    failure = fc.classify_go(
+        log,
+        1,
+        timed_out=False,
+        target=GO_TARGET,
+        name=name,
+    )
+    assert failure == fc.Failure(
+        fc.TIMEOUT,
+        frames=(
+            fc.Frame(
+                f"{ROOT}/pkg/parser_test.go",
+                3,
+                "example.com/pkg.FuzzParser(0xc002)",
+            ),
+        ),
+    )
+
+
+def test_go_named_replay_timeout_in_target_setup_is_attributed() -> None:
+    """A timeout before Go prints the named RUN line can still be attributed."""
+    name = "a" * 40
+    log = (
+        "panic: test timed out after 10s\n"
+        "goroutine 1 [running]:\n"
+        "example.com/pkg.FuzzParser(0xc000)\n"
+        f"\t{ROOT}/pkg/parser_test.go:3 +0x1\n"
+    )
+    assert fc.classify_go(
+        log,
+        1,
+        timed_out=False,
+        target=GO_TARGET,
+        name=name,
+    ) == fc.Failure(
+        fc.TIMEOUT,
+        frames=(
+            fc.Frame(
+                f"{ROOT}/pkg/parser_test.go",
+                3,
+                "example.com/pkg.FuzzParser(0xc000)",
+            ),
+        ),
+    )
+
+
+def test_go_fuzz_timeout_requires_the_requested_target_setup_frame() -> None:
+    """Only timeouts whose stack is in target setup identify an input."""
+    log = (
+        "panic: test timed out after 10s\n"
+        "goroutine 1 [running]:\n"
+        "testing.runTests(0xc000)\n"
+        f"\t{ROOT}/testing/testing.go:100 +0x1\n"
+    )
+    assert fc.classify_go(
+        log,
+        1,
+        timed_out=False,
+        target=GO_TARGET,
+        name=None,
+    ) == fc.Failure(fc.HARNESS_ERROR)
+
+
+def test_go_fuzz_timeout_in_requested_target_setup_is_reported() -> None:
+    """A fuzz campaign timeout in the requested target's setup is attributable."""
+    log = (
+        "panic: test timed out after 10s\n"
+        "goroutine 1 [running]:\n"
+        "example.com/pkg.FuzzParser(0xc000)\n"
+        f"\t{ROOT}/pkg/parser_test.go:3 +0x1\n"
+    )
+    assert fc.classify_go(
+        log,
+        1,
+        timed_out=False,
+        target=GO_TARGET,
+        name=None,
+    ) == fc.Failure(
+        fc.TIMEOUT,
+        frames=(
+            fc.Frame(
+                f"{ROOT}/pkg/parser_test.go",
+                3,
+                "example.com/pkg.FuzzParser(0xc000)",
+            ),
+        ),
+    )
+
+
+def test_go_replay_timeout_after_named_pass_is_a_harness_error() -> None:
+    """A timeout in cleanup after the named replay passed is inconclusive."""
+    name = "a" * 40
+    log = (
+        f"=== RUN   FuzzParser/{name}\n"
+        f"--- PASS: FuzzParser/{name} (0.00s)\n"
+        "panic: test timed out after 10s\n"
+        "goroutine 1 [running]:\n"
+        "testing.(*M).Run(0xc000)\n"
+        f"\t{ROOT}/testing/testing.go:100 +0x1\n"
+    )
+    assert fc.classify_go(
+        log,
+        1,
+        timed_out=False,
+        target=GO_TARGET,
+        name=name,
+    ) == fc.Failure(fc.HARNESS_ERROR)
+
+
+def test_go_timeout_prefers_callback_stack_with_testing_runner() -> None:
+    """The timeout location comes from the callback goroutine, not waiter."""
+    name = "a" * 40
+    log = (
+        f"=== RUN   FuzzParser/{name}\n"
+        "panic: test timed out after 10s\n"
+        "goroutine 8 [chan receive]:\n"
+        "testing.(*F).Fuzz.func2(0xc000)\n"
+        f"\t{ROOT}/testing/fuzz.go:123 +0x1\n"
+        "example.com/pkg.FuzzParser(0xc000)\n"
+        f"\t{ROOT}/pkg/parser_test.go:3 +0x1\n"
+        "goroutine 9 [running]:\n"
+        "testing.(*F).Fuzz.func1(0xc000)\n"
+        f"\t{ROOT}/testing/fuzz.go:130 +0x1\n"
+        "example.com/pkg.FuzzParser.func1(0xc000)\n"
+        f"\t{ROOT}/pkg/parser_test.go:8 +0x1\n"
+        "testing.tRunner(0xc000)\n"
+        f"\t{ROOT}/testing/testing.go:100 +0x1\n"
+    )
+    failure = fc.classify_go(
+        log,
+        1,
+        timed_out=False,
+        target=GO_TARGET,
+        name=name,
+    )
+    assert failure == fc.Failure(
+        fc.TIMEOUT,
+        frames=(
+            fc.Frame(f"{ROOT}/testing/fuzz.go", 130, "testing.(*F).Fuzz.func1(0xc000)"),
+            fc.Frame(
+                f"{ROOT}/pkg/parser_test.go",
+                8,
+                "example.com/pkg.FuzzParser.func1(0xc000)",
+            ),
+            fc.Frame(f"{ROOT}/testing/testing.go", 100, "testing.tRunner(0xc000)"),
+        ),
+    )
+
+
+def test_go_panic_uses_crashing_stack_and_all_goroutine_dispatch() -> None:
+    """A fatal panic in a child goroutine is bound to the named fuzz input."""
+    name = "a" * 40
+    log = (
+        f"=== RUN   FuzzParser/{name}\n"
+        "fatal error: runtime: goroutine stack exceeds 1000000000-byte limit\n"
+        "goroutine 8 gp=0xc000 m=0 mp=0xc001 [running]:\n"
+        "example.com/pkg.crash(0x0)\n"
+        f"\t{ROOT}/pkg/parser_test.go:9 +0x1 "
+        "fp=0xc002 sp=0xc003 pc=0xc004\n"
+        "goroutine 9 gp=0xc005 m=nil [chan receive]:\n"
+        "example.com/pkg.FuzzParser.func1(0x0)\n"
+        f"\t{ROOT}/pkg/parser_test.go:7 +0x1 "
+        "fp=0xc007 sp=0xc008 pc=0xc009\n"
+        "testing.(*F).Fuzz.func1(0x0)\n"
+        f"\t{ROOT}/testing/fuzz.go:123 +0x1 "
+        "fp=0xc010 sp=0xc011 pc=0xc012\n"
+    )
+    failure = fc.classify_go(
+        log,
+        1,
+        timed_out=False,
+        target=GO_TARGET,
+        name=name,
+    )
+    assert failure == fc.Failure(
+        fc.GO_PANIC,
+        "StackOverflow",
+        (
+            fc.Frame(
+                f"{ROOT}/pkg/parser_test.go",
+                9,
+                "example.com/pkg.crash(0x0)",
+            ),
+        ),
+    )
+    located = fc.locate(
+        failure,
+        ROOT,
+        GO_FILE,
+        lambda path, line: path == GO_FILE and line > 0,
+    )
+    assert located == (GO_FILE, 9, "pkg.crash")
 
 
 def test_go_classifier_accepts_indented_failure_marker_only_in_fuzz_mode() -> None:
@@ -711,25 +928,34 @@ def test_go_classifier_accepts_indented_failure_marker_only_in_fuzz_mode() -> No
             target=GO_TARGET,
             name="a" * 40,
         ) == fc.Failure(fc.HARNESS_ERROR), log
-    for outcome in ("PASS", "SKIP"):
-        assert (
-            fc.classify_go(
-                f"=== RUN   FuzzParser/{'a' * 40}\n"
-                f"--- {outcome}: FuzzParser/{'a' * 40} (0.00s)\n",
-                0,
-                timed_out=False,
-                target=GO_TARGET,
-                name="a" * 40,
-            )
-            is None
-        )
+
+
+def test_go_failure_without_a_usable_source_frame_uses_target_file() -> None:
+    """A confirmed failure remains reportable without an ASCII source frame."""
+    name = "a" * 40
+    log = (
+        f"=== RUN   FuzzParser/{name}\n"
+        "    エラー.go:7: assertion failed\n"
+        f"--- FAIL: FuzzParser/{name} (0.00s)\n"
+    )
+    assert fc.classify_go(
+        log,
+        1,
+        timed_out=False,
+        target=GO_TARGET,
+        name=name,
+    ) == fc.Failure(
+        fc.GO_FAILURE,
+        frames=(fc.Frame(GO_FILE, 1, "FuzzParser"),),
+    )
 
 
 def test_go_classifier_covers_seed_failure_timeout_and_memory() -> None:
     """Go seed, timeout and memory failures map to their shared SARIF rules."""
     cases = (
-        ("panic: test timed out after 10s\n", 1, fc.TIMEOUT),
+        ("panic: test timed out after 10s\n", 1, fc.HARNESS_ERROR),
         ("fatal error: runtime: out of memory\n", 1, fc.HARNESS_ERROR),
+        ("fatal error: out of memory\n", 1, fc.HARNESS_ERROR),
         ("signal: killed\n", 1, fc.HARNESS_ERROR),
     )
     for log, code, rule in cases:
@@ -752,7 +978,7 @@ def test_go_classifier_covers_seed_failure_timeout_and_memory() -> None:
     ) == fc.Failure(fc.OUT_OF_MEMORY)
     seed_message = (
         f"=== RUN   FuzzParser/{name}\n"
-        f"    parser_test.go:7: assertion quoted: failure while testing seed "
+        f"    pkg/parser_test.go:7: assertion quoted: failure while testing seed "
         "corpus entry: seed\n"
         f"--- FAIL: FuzzParser/{name} (0.00s)\n"
     )
@@ -782,12 +1008,29 @@ def test_go_classifier_covers_seed_failure_timeout_and_memory() -> None:
     ) == fc.Failure(fc.HARNESS_ERROR)
 
 
+def test_go_memory_failure_after_input_verdict_is_a_harness_error() -> None:
+    """A later harness OOM cannot be attributed to an already-passed input."""
+    name = "a" * 40
+    log = (
+        f"=== RUN   FuzzParser/{name}\n"
+        f"--- PASS: FuzzParser/{name} (0.00s)\n"
+        "fatal error: runtime: out of memory\n"
+    )
+    assert fc.classify_go(
+        log,
+        1,
+        timed_out=False,
+        target=GO_TARGET,
+        name=name,
+    ) == fc.Failure(fc.HARNESS_ERROR)
+
+
 def test_go_failure_requires_the_named_target_and_subtest() -> None:
     """Only a failure with its matching RUN line and input hash is reproducible."""
     name = "a" * 40
     valid = (
         f"=== RUN   FuzzParser/{name}\n"
-        "    parser_test.go:7: assertion failed\n"
+        "    pkg/parser_test.go:7: assertion failed\n"
         f"--- FAIL: FuzzParser/{name} (0.00s)\n"
     )
     assert fc.classify_go(
@@ -824,9 +1067,62 @@ def test_go_failure_requires_the_named_target_and_subtest() -> None:
         ) == fc.Failure(fc.HARNESS_ERROR), log
 
 
+def test_go_failure_uses_full_paths_and_falls_back_safely() -> None:
+    """Full source paths locate imported helpers without basename collisions."""
+    name = "a" * 40
+    header = f"=== RUN   FuzzParser/{name}\n"
+    verdict = f"--- FAIL: FuzzParser/{name} (0.00s)\n"
+    failure = fc.classify_go(
+        header + f"    {ROOT}/pkg/helper.go:7: failed\n" + verdict,
+        1,
+        timed_out=False,
+        target=GO_TARGET,
+        name=name,
+    )
+    assert failure is not None
+    assert failure == fc.Failure(
+        fc.GO_FAILURE,
+        frames=(fc.Frame(f"{ROOT}/pkg/helper.go", 7, "FuzzParser"),),
+    )
+    assert fc.locate(
+        failure,
+        ROOT,
+        GO_FILE,
+        lambda path, line: path == "pkg/helper.go" and line == 7,
+    ) == ("pkg/helper.go", 7, "FuzzParser")
+
+    basename = fc.classify_go(
+        header + "    helper.go:7: failed\n" + verdict,
+        1,
+        timed_out=False,
+        target=GO_TARGET,
+        name=name,
+    )
+    assert basename == fc.Failure(
+        fc.GO_FAILURE,
+        frames=(fc.Frame(GO_FILE, 1, "FuzzParser"),),
+    )
+    outside = fc.classify_go(
+        header + "    /outside/checkout/helper.go:7: failed\n" + verdict,
+        1,
+        timed_out=False,
+        target=GO_TARGET,
+        name=name,
+    )
+    assert outside is not None
+    assert fc.locate(
+        outside,
+        ROOT,
+        GO_FILE,
+        lambda candidate, line: candidate == GO_FILE and line == 1,
+    ) == (GO_FILE, 1, fc.PLACEHOLDER)
+
+
 def test_go_classifier_parses_timeout_frames_and_unclassified_build_failures() -> None:
     """Timeout frames parse Go's split stack format and target goroutine."""
+    name = "a" * 40
     timeout_log = (
+        f"=== RUN   FuzzParser/{name}\n"
         "panic: test timed out after 10s\n"
         "goroutine 6 [running]:\n"
         "    not a frame\n"
@@ -837,30 +1133,28 @@ def test_go_classifier_parses_timeout_frames_and_unclassified_build_failures() -
         "created by testing.runFuzzing\n"
         "goroutine 8 [select]:\n"
         "example.com/pkg.FuzzParser.func1(0x0)\n"
-        f"\t{ROOT}/pkg/parser_test.go:8 +0x1\n"
-        "example.com/pkg.FuzzParser(0xc000)\n"
-        f"\t{ROOT}/pkg/parser_test.go:3 +0x2\n"
-        "created by testing.runFuzzing\n"
+        f"\t{ROOT}/pkg/parser_test.go:6 +0x1\n"
+        "goroutine 9 gp=0xc000 m=0 mp=0xc001 [select]:\n"
+        "testing.(*F).Fuzz.func1(0x0)\n"
+        f"\t{ROOT}/testing/fuzz.go:123 +0x1\n"
+        "example.com/pkg.FuzzParser.func1(0x0)\n"
+        f"\t{ROOT}/pkg/parser_test.go:8 +0x1 fp=0xc002 sp=0xc003 pc=0xc004\n"
     )
     failure = fc.classify_go(
         timeout_log,
         1,
         timed_out=False,
         target=GO_TARGET,
-        name="a" * 40,
+        name=name,
     )
     assert failure == fc.Failure(
         fc.TIMEOUT,
         frames=(
+            fc.Frame(f"{ROOT}/testing/fuzz.go", 123, "testing.(*F).Fuzz.func1(0x0)"),
             fc.Frame(
                 f"{ROOT}/pkg/parser_test.go",
                 8,
                 "example.com/pkg.FuzzParser.func1(0x0)",
-            ),
-            fc.Frame(
-                f"{ROOT}/pkg/parser_test.go",
-                3,
-                "example.com/pkg.FuzzParser(0xc000)",
             ),
         ),
     )
@@ -1033,7 +1327,7 @@ def test_go_fuzz_failure_builds_a_fixed_message_and_target_location(
     name = fs.sha1_hex(data)
     log = (
         f"=== RUN   FuzzParser/{name}\n"
-        f"    parser_test.go:7: assertion failed with private text\n"
+        f"    pkg/parser_test.go:7: assertion failed with private text\n"
         f"--- FAIL: FuzzParser/{name} (0.00s)\n"
     )
     case.process("fuzz: elapsed: 0s, execs: 0 (0/sec)\n", 0)

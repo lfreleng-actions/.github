@@ -30,6 +30,7 @@ from fuzz_common import (
     read_regular,
 )
 from fuzz_go import go_target
+from fuzz_runner_go_corpus import export_corpus
 from fuzz_runner_go_paths import (
     candidate_directory,
     candidate_is_regular,
@@ -53,7 +54,7 @@ class GoReplayRefusalError(Exception):
 
 FUZZ_FAILURE = re.compile(
     r"^[ \t]*Failing input written to "
-    r"testdata/fuzz/[A-Za-z0-9_]+/([0-9a-fA-F]+)$",
+    r"testdata/fuzz/([A-Za-z0-9_]+)/([0-9a-fA-F]+)$",
     re.MULTILINE,
 )
 
@@ -102,19 +103,28 @@ class GoRunner:
         return env
 
     def run(
-        self, run: HarnessRun, phase: str, args: list[str], wall: int
+        self,
+        run: HarnessRun,
+        phase: str,
+        args: list[str],
+        wall: int,
+        *,
+        cwd: Path | None = None,
     ) -> tuple[Process, str]:
         """Run go with the contract's isolated environment."""
         go = self.fuzzer.tools.go
         if go is None:
             msg = "Go executable is required"
             raise ValueError(msg)
+        env = self.environment()
+        if any(arg.startswith("-run=") and arg != "-run=^$" for arg in args):
+            env["GOTRACEBACK"] = "all"
         return self.fuzzer.launch(
             run,
             phase,
             [str(go.executable), *args],
             wall,
-            LaunchEnvironment(self.fuzzer.root, self.environment()),
+            LaunchEnvironment(cwd or self.fuzzer.root, env),
         )
 
     def replay(self, run: HarnessRun, data: bytes, phase: str) -> tuple[Process, str]:
@@ -145,9 +155,10 @@ class GoRunner:
                     "-vet=off",
                     f"-timeout={INPUT_TIMEOUT}s",
                     "-exec=prlimit --as=2147483648 --",
-                    self._package(directory),
+                    ".",
                 ],
                 REPLAY_WALL,
+                cwd=self.fuzzer.root / directory,
             )
         finally:
             if created:
@@ -157,11 +168,6 @@ class GoRunner:
     def _target(run: HarnessRun) -> tuple[str, str] | None:
         """Validate a Go target before touching its package."""
         return go_target(run.path)
-
-    @staticmethod
-    def _package(directory: str) -> str:
-        """Return a Go package path relative to the repository root."""
-        return f"./{directory}" if directory else "."
 
     @staticmethod
     def _write_input(path: Path, data: bytes) -> bool:
@@ -232,8 +238,7 @@ class GoRunner:
             raise ValueError(msg)
         file, function = target
         directory = posixpath.dirname(file)
-        package = self._package(directory)
-        import_path = self._import_path(run, package)
+        import_path = self._import_path(run, directory)
         if import_path is None:
             return
         go = self.fuzzer.tools.go
@@ -242,17 +247,22 @@ class GoRunner:
             raise ValueError(msg)
         cache_corpus = go.cache / "fuzz" / import_path / function
         corpus = state / "corpus"
+        self.fuzzer.bound_corpus(run, corpus)
         self._copy_corpus(corpus, cache_corpus)
         context = FailureContext(state, known, evidence)
-        expected = self._run_fuzz(run, package, function)
+        expected = self._run_fuzz(run, directory, function)
         relative_corpus = posixpath.join(directory, "testdata", "fuzz", function)
         self._confirm_failures(run, relative_corpus, context, expected)
-        self._copy_corpus(cache_corpus, corpus)
+        export_corpus(cache_corpus, corpus)
 
-    def _import_path(self, run: HarnessRun, package: str) -> str | None:
+    def _import_path(self, run: HarnessRun, directory: str) -> str | None:
         """Resolve a Go package path without retaining a successful probe."""
         probe, text = self.run(
-            run, "fuzz", ["list", "-f", "{{.ImportPath}}", package], PROBE_WALL
+            run,
+            "fuzz",
+            ["list", "-f", "{{.ImportPath}}", "."],
+            PROBE_WALL,
+            cwd=self.fuzzer.root / directory,
         )
         if probe.exit_code != 0 or probe.timed_out:
             return None
@@ -282,7 +292,7 @@ class GoRunner:
             if not target.exists():
                 _ = target.write_bytes(data)
 
-    def _run_fuzz(self, run: HarnessRun, package: str, function: str) -> set[str]:
+    def _run_fuzz(self, run: HarnessRun, directory: str, function: str) -> set[str]:
         """Run go test and return hashes named by its crash markers."""
         fuzz_args = [
             "test",
@@ -293,11 +303,21 @@ class GoRunner:
             "-parallel=1",
             "-vet=off",
             "-exec=prlimit --as=2147483648 --",
-            package,
+            ".",
         ]
-        _process, output = self.run(run, "fuzz", fuzz_args, run.seconds + FUZZ_SLACK)
-        run.executed += executed_units(output)
-        return {match.lower() for match in FUZZ_FAILURE.findall(output)}
+        _process, output = self.run(
+            run,
+            "fuzz",
+            fuzz_args,
+            run.seconds + FUZZ_SLACK,
+            cwd=self.fuzzer.root / directory,
+        )
+        run.executed += executed_units(output, "go")
+        return {
+            match[2].lower()
+            for match in FUZZ_FAILURE.finditer(output)
+            if match[1] == function
+        }
 
     def _confirm_failures(
         self,

@@ -27,13 +27,22 @@ GO_EXECUTED = re.compile(
 
 GO_FUNCTION = re.compile(r"Fuzz[A-Z][A-Za-z0-9_]*")
 
+GO_FRAME_SUFFIX = (
+    r"(?: \+0x[0-9a-fA-F]+)?"
+    r"(?: fp=0x[0-9a-fA-F]+ sp=0x[0-9a-fA-F]+ pc=0x[0-9a-fA-F]+)?"
+)
+GO_GOROUTINE = re.compile(
+    r"goroutine [0-9]+"
+    r"(?: (?:gp=0x[0-9a-fA-F]+|m=(?:[0-9]+|nil)|mp=0x[0-9a-fA-F]+))*"
+    r" \[[^]]+\]:"
+)
 GO_FRAME = re.compile(
-    r"^([^\s\t][^\t]*)\t([^\x00]+\.go):([0-9]{1,9})(?: \+0x[0-9a-fA-F]+)?$"
+    rf"^([^\s\t][^\t]*)\t([^\x00]+\.go):([0-9]{{1,9}}){GO_FRAME_SUFFIX}$"
 )
 GO_FUNCTION_LINE = re.compile(r"^([^\s\t].*)$")
-GO_LOCATION_LINE = re.compile(r"^\t([^\x00]+\.go):([0-9]{1,9})(?: \+0x[0-9a-fA-F]+)?$")
+GO_LOCATION_LINE = re.compile(rf"^\t([^\x00]+\.go):([0-9]{{1,9}}){GO_FRAME_SUFFIX}$")
 
-GO_FAILURE_FRAME = re.compile(r"^\s+([A-Za-z0-9_.-]+\.go):([0-9]{1,9}): ")
+GO_FAILURE_FRAME = re.compile(r"^\s+([A-Za-z0-9_./-]+\.go):([0-9]{1,9}): ")
 
 
 def go_target(text: str) -> tuple[str, str] | None:
@@ -74,15 +83,15 @@ def go_function(text: str) -> str:
     return plain_name(name)
 
 
-def go_frames(lines: list[str], start: int, function: str | None) -> list[Frame]:
-    """Return frames from the first goroutine relevant to a target."""
+def go_frame_blocks(lines: list[str], start: int) -> list[list[Frame]]:
+    """Return each parsed goroutine stack after a Go diagnostic."""
     index = start + 1
+    blocks: list[list[Frame]] = []
     while index < len(lines):
-        if not re.fullmatch(r"goroutine [0-9]+ \[[^]]+\]:", lines[index]):
+        if not GO_GOROUTINE.fullmatch(lines[index]):
             index += 1
             continue
         block: list[Frame] = []
-        block_has_target = function is None
         index += 1
         while index < len(lines) and not lines[index].startswith("goroutine "):
             line = lines[index]
@@ -91,8 +100,6 @@ def go_frames(lines: list[str], start: int, function: str | None) -> list[Frame]
             match = GO_FRAME.fullmatch(line)
             if match:
                 frame_function = match[1].strip()
-                if function is not None and f".{function}.func" in frame_function:
-                    block_has_target = True
                 block.append(Frame(match[2], int(match[3]), frame_function))
             else:
                 function_match = GO_FUNCTION_LINE.fullmatch(line)
@@ -103,12 +110,36 @@ def go_frames(lines: list[str], start: int, function: str | None) -> list[Frame]
                 )
                 if function_match is not None and location is not None:
                     frame_function = function_match[1]
-                    if function is not None and f".{function}.func" in frame_function:
-                        block_has_target = True
                     block.append(Frame(location[1], int(location[2]), frame_function))
                     index += 1
             index += 1
-        if block_has_target and block:
+        if block:
+            blocks.append(block)
+    return blocks
+
+
+def relevant_go_frames(blocks: list[list[Frame]], function: str | None) -> list[Frame]:
+    """Return the first goroutine stack relevant to a target."""
+    if function is None:
+        return blocks[0] if blocks else []
+    dispatcher = "testing.(*F).Fuzz.func"
+    dispatchers = [
+        block
+        for block in blocks
+        if any(dispatcher in frame.function for frame in block)
+    ]
+    for block in dispatchers:
+        if any("testing.tRunner" in frame.function for frame in block):
+            return block
+    if dispatchers:
+        return dispatchers[0]
+    callback = f".{function}.func"
+    target = f".{function}("
+    for block in blocks:
+        if any(callback in frame.function for frame in block):
+            return block
+    for block in blocks:
+        if any(target in frame.function for frame in block):
             return block
     return []
 
@@ -169,33 +200,86 @@ def _input_started(lines: list[str], function: str, name: str | None) -> bool:
     return name is not None and f"=== RUN   {function}/{name}" in lines
 
 
-def _out_of_memory(lines: list[str]) -> bool:
-    """Return whether Go reported a runtime memory exhaustion."""
-    prefixes = ("fatal error: runtime: out of memory", "runtime: out of memory")
-    return any(line.startswith(prefixes) for line in lines)
+def _input_pending(
+    lines: list[str], function: str, name: str | None, diagnostic: int
+) -> bool:
+    """Return whether a diagnostic happened before the input's verdict."""
+    if name is None:
+        return False
+    run_line = f"=== RUN   {function}/{name}"
+    starts = [
+        index for index, line in enumerate(lines[:diagnostic]) if line == run_line
+    ]
+    if len(starts) != 1:
+        return False
+    verdict = re.compile(
+        rf"\s*--- (?:PASS|FAIL|SKIP): {re.escape(function)}/"
+        rf"{re.escape(name)}(?: .*)?"
+    )
+    return not any(
+        verdict.fullmatch(line) for line in lines[starts[0] + 1 : diagnostic]
+    )
 
 
-def _timeout(lines: list[str], function: str) -> Failure | None:
-    """Classify Go's test timeout using the target goroutine's frames."""
-    for index, line in enumerate(lines):
-        if line.startswith("panic: test timed out after"):
-            return Failure(TIMEOUT, frames=tuple(go_frames(lines, index, function)))
-    return None
+def _out_of_memory(lines: list[str]) -> int | None:
+    """Return the line of Go's first runtime memory exhaustion, if any."""
+    prefixes = (
+        "fatal error: runtime: out of memory",
+        "runtime: out of memory",
+        "fatal error: out of memory",
+    )
+    return next(
+        (index for index, line in enumerate(lines) if line.startswith(prefixes)),
+        None,
+    )
+
+
+def _timeout(lines: list[str], function: str, name: str | None) -> Failure | None:
+    """Classify the terminal timeout only while replaying or setting up this target."""
+    index = next(
+        (
+            index
+            for index in range(len(lines) - 1, -1, -1)
+            if lines[index].startswith("panic: test timed out after")
+        ),
+        None,
+    )
+    if index is None:
+        return None
+
+    blocks = go_frame_blocks(lines, index)
+    replay_active = _input_pending(lines, function, name, index)
+    target_run = f"=== RUN   {function}/"
+    setup_active = not any(
+        line.startswith(target_run) for line in lines[:index]
+    ) and any(
+        go_function(frame.function).rsplit(".", 1)[-1] == function
+        for block in blocks
+        for frame in block
+    )
+    if not replay_active and not setup_active:
+        return Failure(HARNESS_ERROR)
+    return Failure(
+        TIMEOUT,
+        frames=tuple(relevant_go_frames(blocks, function)),
+    )
 
 
 def _panic(lines: list[str], function: str, name: str | None) -> Failure | None:
     """Classify a Go panic only when a named input reached callback dispatch."""
     for index, line in enumerate(lines):
         if line.startswith(("panic: ", "fatal error: ")):
-            frames = go_frames(lines, index, None)
+            blocks = go_frame_blocks(lines, index)
             if not _input_started(lines, function, name) or not any(
-                "testing.(*F).Fuzz.func1" in frame.function for frame in frames
+                "testing.(*F).Fuzz.func" in frame.function
+                for block in blocks
+                for frame in block
             ):
                 return Failure(HARNESS_ERROR)
             return Failure(
                 GO_PANIC,
                 go_exception(line),
-                tuple(frames),
+                tuple(blocks[0]) if blocks else (),
             )
     return None
 
@@ -222,16 +306,21 @@ def _test_failure(
         start = lines.index(f"=== RUN   {function}/{subtest}")
     except ValueError:
         return Failure(HARNESS_ERROR)
-    directory = posixpath.dirname(target_file)
     for line in lines[start + 1 :]:
         match = GO_FAILURE_FRAME.match(line)
         if match:
-            relative = posixpath.join(directory, posixpath.basename(match[1]))
+            reported_path = match[1]
+            if "/" not in reported_path:
+                return Failure(
+                    GO_FAILURE,
+                    frames=(Frame(target_file, 1, function),),
+                )
+            frame_path = posixpath.normpath(reported_path)
             return Failure(
                 GO_FAILURE,
-                frames=(Frame(relative, int(match[2]), function),),
+                frames=(Frame(frame_path, int(match[2]), function),),
             )
-    return None
+    return Failure(GO_FAILURE, frames=(Frame(target_file, 1, function),))
 
 
 def _failure(
@@ -247,15 +336,18 @@ def _failure(
         return Failure(HARNESS_ERROR)
     if name is None and _failing_input(lines, function):
         return None
-    out_of_memory = (
-        Failure(OUT_OF_MEMORY)
-        if _input_started(lines, function, name)
-        else Failure(HARNESS_ERROR)
-    )
+    timeout = _timeout(lines, function, name)
+    if timeout is not None:
+        return timeout
+    out_of_memory = _out_of_memory(lines)
+    if out_of_memory is not None:
+        return Failure(
+            OUT_OF_MEMORY
+            if _input_pending(lines, function, name, out_of_memory)
+            else HARNESS_ERROR
+        )
     return (
-        _timeout(lines, function)
-        or (out_of_memory if _out_of_memory(lines) else None)
-        or _panic(lines, function, name)
+        _panic(lines, function, name)
         or _test_failure(lines, target_file, function, name)
         or Failure(HARNESS_ERROR)
     )
