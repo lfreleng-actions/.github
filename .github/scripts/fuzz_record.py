@@ -9,21 +9,48 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, cast
 
 from fuzz_common import (
+    EVIDENCE_FIELDS,
+    MAX_IDENTITIES,
     MAX_INPUT_BYTES,
     MAX_RECORD_BYTES,
     PHASES,
     SCHEMA,
     RefusalError,
     inside,
-    parse_identities,
     read_regular,
 )
+from fuzz_types import LINE_NUMBER
 
 if TYPE_CHECKING:
     from pathlib import Path
 
 
 Identity = tuple[str, ...]
+
+
+def parse_identities(value: object) -> list[list[str]] | None:
+    """Return value as a list of failure identities, or None if malformed.
+
+    An identity is EVIDENCE_FIELDS strings, its last a line number; a
+    list holds one to MAX_IDENTITIES of them.
+    """
+    if not isinstance(value, list):
+        return None
+    items = cast("list[object]", value)
+    if not 1 <= len(items) <= MAX_IDENTITIES:
+        return None
+    identities: list[list[str]] = []
+    for item in items:
+        parts = cast("list[object]", item) if isinstance(item, list) else []
+        if len(parts) != EVIDENCE_FIELDS or not all(
+            isinstance(part, str) for part in parts
+        ):
+            return None
+        identity = cast("list[str]", parts)
+        if not LINE_NUMBER.fullmatch(identity[-1]):
+            return None
+        identities.append(identity)
+    return identities
 
 
 @dataclass(frozen=True)

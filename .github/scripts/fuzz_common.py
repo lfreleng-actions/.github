@@ -4,17 +4,50 @@
 
 from __future__ import annotations
 
-import json
 import os
 import posixpath
 import re
 import stat
-from dataclasses import dataclass
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING
+
+from fuzz_go import classify_go, go_function, go_target
+from fuzz_types import (
+    GO_FAILURE,
+    GO_PANIC,
+    HARNESS_ERROR,
+    LINE_BREAK,
+    MAX_NAME,
+    OUT_OF_MEMORY,
+    PLACEHOLDER,
+    SEGMENT,
+    TIMEOUT,
+    Failure,
+    Frame,
+    plain_name,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
+
+
+__all__ = [
+    "GO_FAILURE",
+    "GO_PANIC",
+    "HARNESS_ERROR",
+    "LINE_BREAK",
+    "MAX_NAME",
+    "OUT_OF_MEMORY",
+    "PLACEHOLDER",
+    "SEGMENT",
+    "TIMEOUT",
+    "Failure",
+    "Frame",
+    "classify_go",
+    "go_function",
+    "go_target",
+    "plain_name",
+]
 
 
 EXIT_REFUSED = 2
@@ -27,15 +60,6 @@ TOOL_NAME = "fuzz"
 
 
 UNCAUGHT = "fuzz/uncaught-exception"
-
-
-TIMEOUT = "fuzz/timeout"
-
-
-OUT_OF_MEMORY = "fuzz/out-of-memory"
-
-
-HARNESS_ERROR = "fuzz/harness-error"
 
 
 RULES: dict[str, tuple[str, str]] = {
@@ -55,18 +79,15 @@ RULES: dict[str, tuple[str, str]] = {
         "Harness did not run",
         "The fuzz harness could not start, or overran its wall-clock limit.",
     ),
+    GO_PANIC: (
+        "Go panic",
+        "An input made the fuzz target panic or the Go runtime abort.",
+    ),
+    GO_FAILURE: (
+        "Test failure",
+        "An input made the fuzz target report a failure with t.Error or t.Fatal.",
+    ),
 }
-
-
-PLACEHOLDER = "<unknown>"
-
-
-BRACKETED = frozenset(
-    {"<module>", "<lambda>", "<listcomp>", "<dictcomp>", "<setcomp>", "<genexpr>"}
-)
-
-
-MAX_NAME = 200
 
 
 PHASES = frozenset({"replay", "fuzz", "merge"})
@@ -163,7 +184,7 @@ FINGERPRINT_KEY = "lfrelengContentHash/v1"
 
 
 # The rules whose results a saved failing input reproduces.
-REPRODUCIBLE = frozenset({UNCAUGHT, TIMEOUT, OUT_OF_MEMORY})
+REPRODUCIBLE = frozenset({UNCAUGHT, TIMEOUT, OUT_OF_MEMORY, GO_PANIC, GO_FAILURE})
 
 
 UNCAUGHT_BANNER = "=== Uncaught Python exception: ==="
@@ -195,59 +216,28 @@ TIMEOUT_FRAME = re.compile(r'\s*File "([^"\x00]+)", line ([0-9]{1,9}) in (.+)')
 EXECUTED = re.compile(r"stat::number_of_executed_units:\s*([0-9]{1,18})")
 
 
-SEGMENT = re.compile(r"[A-Za-z0-9_.][A-Za-z0-9_.-]*")
-
-
 COMMIT = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
-
-
-LINE_NUMBER = re.compile(r"[1-9][0-9]{0,8}")
-
-
-LINE_BREAK = re.compile(r"\r\n|\r|\n")
 
 
 class RefusalError(Exception):
     """The handover is missing, incomplete or fails validation."""
 
 
-@dataclass(frozen=True)
-class Frame:
-    """One stack frame as a log reports it; every field is unvalidated."""
-
-    path: str
-    line: int
-    function: str
-
-
-@dataclass(frozen=True)
-class Failure:
-    """What a failing process's log shows, innermost frame first."""
-
-    rule: str
-    exception: str = ""
-    frames: tuple[Frame, ...] = ()
-
-
-def plain_name(text: str) -> str:
-    """Return text if it is a plain dotted identifier, else a placeholder."""
-    name = text.strip()
-    if name in BRACKETED:
-        return name
-    short = 0 < len(name) <= MAX_NAME and name.isascii()
-    if short and all(part.isidentifier() for part in name.split(".")):
-        return name
-    return PLACEHOLDER
-
-
 def harness_path(text: str) -> str | None:
-    """Return text if it names a harness the way discovery accepts one."""
+    """Return text if it names a Python harness or Go fuzz target."""
+    if go_target(text) is not None:
+        return text
     if len(text) > MAX_NAME * 4 or not text.endswith(".py"):
         return None
     parts = text.split("/")
     if any(part in {".", ".."} or not SEGMENT.fullmatch(part) for part in parts):
         return None
     return text
+
+
+def engine_of(text: str) -> str:
+    """Return the engine named by a validated harness path."""
+    return "go" if go_target(text) is not None else "python"
 
 
 def clean_relative(text: str) -> str | None:
@@ -359,7 +349,7 @@ def locate(
     """
     prefix = root.rstrip("/") + "/"
     fallback: tuple[str, int, str] | None = None
-    if failure.rule in {UNCAUGHT, TIMEOUT}:
+    if failure.rule in {UNCAUGHT, TIMEOUT, GO_PANIC, GO_FAILURE}:
         for frame in failure.frames:
             raw = frame.path
             if raw.startswith("/"):
@@ -369,57 +359,19 @@ def locate(
             relative = clean_relative(posixpath.normpath(raw))
             if relative is None or not accepts(relative, frame.line):
                 continue
+            function = plain_name(frame.function)
+            if failure.rule in {GO_PANIC, GO_FAILURE} or (
+                failure.rule == TIMEOUT and harness.endswith("_test.go")
+            ):
+                function = go_function(frame.function)
             if relative == harness:
                 if fallback is None:
-                    fallback = (relative, frame.line, plain_name(frame.function))
+                    fallback = (relative, frame.line, function)
                 continue
-            return relative, frame.line, plain_name(frame.function)
+            return relative, frame.line, function
     return fallback or (harness, 1, PLACEHOLDER)
 
 
 def read_log(path: Path) -> str:
     """Return the last LOG_LIMIT bytes of a log as text."""
     return read_regular(path, LOG_LIMIT, tail=True).decode("utf-8", errors="replace")
-
-
-def parse_identities(value: object) -> list[list[str]] | None:
-    """Return value as a list of failure identities, or None if malformed.
-
-    An identity is EVIDENCE_FIELDS strings, its last a line number; a
-    list holds one to MAX_IDENTITIES of them.
-    """
-    if not isinstance(value, list):
-        return None
-    items = cast("list[object]", value)
-    if not 1 <= len(items) <= MAX_IDENTITIES:
-        return None
-    identities: list[list[str]] = []
-    for item in items:
-        parts = cast("list[object]", item) if isinstance(item, list) else []
-        if len(parts) != EVIDENCE_FIELDS or not all(
-            isinstance(part, str) for part in parts
-        ):
-            return None
-        identity = cast("list[str]", parts)
-        if not LINE_NUMBER.fullmatch(identity[-1]):
-            return None
-        identities.append(identity)
-    return identities
-
-
-def parse_harnesses(text: str) -> list[str]:
-    """Return the JSON array of harness paths, sorted, or raise ValueError."""
-    value = cast("object", json.loads(text))
-    if not isinstance(value, list) or not value:
-        msg = "harnesses must be a non-empty JSON array"
-        raise ValueError(msg)  # argparse reports ValueError
-    paths: list[str] = []
-    for item in cast("list[object]", value):
-        if not isinstance(item, str) or harness_path(item) is None:
-            msg = f"not a harness path: {item!r}"
-            raise ValueError(msg)
-        paths.append(item)
-    if len(set(paths)) != len(paths):
-        msg = "harnesses repeat a path"
-        raise ValueError(msg)
-    return sorted(paths)
