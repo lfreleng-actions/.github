@@ -24,9 +24,10 @@ from fuzz_common import (
     PENDING,
     STATE_MARKER,
     TOTAL_SECONDS,
-    parse_identities,
     read_regular,
 )
+from fuzz_go import GO_EXECUTED
+from fuzz_record import parse_identities
 
 
 def fuzz_budget(count: int, seconds: int, total: int = TOTAL_SECONDS) -> int:
@@ -144,8 +145,8 @@ def saved_inputs(directory: Path) -> int:
     )
 
 
-def cap_failures(failures: Path) -> int:
-    """Keep at most MAX_FAILURES saved inputs of at most MAX_INPUT_BYTES.
+def cap_failures(failures: Path, *, go: bool = False) -> int:
+    """Keep bounded saved inputs, and only valid Go corpus files when requested.
 
     Return how many inputs were removed.
     """
@@ -156,7 +157,7 @@ def cap_failures(failures: Path) -> int:
             not path.is_file()
             or path.is_symlink()
             or path.stat().st_size > MAX_INPUT_BYTES
-        ):
+        ) or (go and not _go_corpus(path)):
             remove(path)
             removed += 1
         else:
@@ -165,6 +166,15 @@ def cap_failures(failures: Path) -> int:
         path.unlink()
         removed += 1
     return removed
+
+
+def _go_corpus(path: Path) -> bool:
+    """Return whether a saved input has Go's corpus header."""
+    try:
+        with path.open("rb") as handle:
+            return handle.readline().rstrip(b"\r\n") == b"go test fuzz v1"
+    except OSError:
+        return False
 
 
 def load_evidence(directory: Path) -> dict[str, list[list[str]]]:
@@ -208,6 +218,9 @@ def truncate_log(path: Path) -> None:
 
 
 def executed_units(text: str) -> int:
-    """Return the input count libFuzzer's final stats report, or 0."""
+    """Return the last input count reported by either fuzz engine, or 0."""
     found = EXECUTED.findall(text)
+    go_found = GO_EXECUTED.findall(text)
+    if go_found:
+        return int(cast("str", go_found[-1]))
     return int(cast("str", found[-1])) if found else 0
