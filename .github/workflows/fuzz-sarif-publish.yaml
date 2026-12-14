@@ -366,8 +366,10 @@ jobs:
         run: |
           # Render organisation table
           set -euo pipefail
+          # Small pages: each job carries its steps, and a page of 100
+          # outruns the API gateway timeout and answers 502
           jobs="$(gh api --paginate \
-            "${RUN_URL}/${RUN_ID}/attempts/${RUN_ATTEMPT}/jobs?per_page=100" \
+            "${RUN_URL}/${RUN_ID}/attempts/${RUN_ATTEMPT}/jobs?per_page=30" \
             --jq '.jobs[] | {name, conclusion}' | jq -s '.')"
           {
             echo "## Fuzz SARIF publish: ${ORG}"
