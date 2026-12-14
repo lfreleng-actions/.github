@@ -707,21 +707,71 @@ def test_bad_fuzz_seconds_is_refused_before_any_repository_job() -> None:
 
 
 def test_fuzz_job_fails_unless_the_cache_holds_its_state() -> None:
-    """The save is looked up by its exact key, which must hit, before publish."""
-    fuzz = steps(jobs(REPOSITORY)["fuzz"])
+    """Retry the exact-key lookup, then fail before publish if it still misses."""
+    repository = jobs(REPOSITORY)
+    fuzz_job = repository["fuzz"]
+    fuzz = steps(fuzz_job)
     [save] = [
         s for s in fuzz if str(s.get("uses", "")).startswith("actions/cache/save@")
     ]
     after = fuzz[fuzz.index(save) + 1 :]
-    [verify] = [
+    verifies = [
         s for s in after if str(s.get("uses", "")).startswith("actions/cache/restore@")
     ]
-    options = cast("Node", verify["with"])
-    assert options["key"] == cast("Node", save["with"])["key"]
-    assert options["lookup-only"] == "true"
-    assert options["fail-on-cache-miss"] == "true"
-    assert "restore-keys" not in options
-    assert verify.get("if") == save.get("if")
+    assert [step.get("name") for step in verifies] == [
+        "Verify the saved fuzz state (1)",
+        "Verify the saved fuzz state (2)",
+        "Verify the saved fuzz state (3)",
+    ]
+    assert [cast("Node", step["with"])["fail-on-cache-miss"] for step in verifies] == [
+        "false",
+        "false",
+        "true",
+    ]
+    saved_key = cast("Node", save["with"])["key"]
+    expected_conditions = (
+        "${{ !inputs.dry_run }}",
+        "${{ !inputs.dry_run && steps.verify-state-1.outputs.cache-hit != 'true' }}",
+        (
+            "${{ !inputs.dry_run && "
+            "steps.verify-state-1.outputs.cache-hit != 'true' && "
+            "steps.verify-state-2.outputs.cache-hit != 'true' }}"
+        ),
+    )
+    for index, (verify, condition) in enumerate(
+        zip(verifies, expected_conditions, strict=True), start=1
+    ):
+        options = cast("Node", verify["with"])
+        assert options["key"] == saved_key
+        assert options["path"] == cast("Node", save["with"])["path"]
+        assert options["lookup-only"] == "true"
+        assert "restore-keys" not in options
+        assert verify.get("if") == condition
+        assert verify.get("id") == (f"verify-state-{index}" if index < 3 else None)
+
+    waits = [step for step in after if str(step.get("name", "")).startswith("Wait")]
+    assert [step.get("name") for step in waits] == [
+        "Wait for saved fuzz state (1)",
+        "Wait for saved fuzz state (2)",
+    ]
+    assert [step.get("run") for step in waits] == ["sleep 30", "sleep 60"]
+    assert [step.get("if") for step in waits] == list(expected_conditions[1:])
+    retry_names = {
+        "Verify the saved fuzz state (1)",
+        "Wait for saved fuzz state (1)",
+        "Verify the saved fuzz state (2)",
+        "Wait for saved fuzz state (2)",
+        "Verify the saved fuzz state (3)",
+    }
+    assert [step.get("name") for step in after if step.get("name") in retry_names] == [
+        "Verify the saved fuzz state (1)",
+        "Wait for saved fuzz state (1)",
+        "Verify the saved fuzz state (2)",
+        "Wait for saved fuzz state (2)",
+        "Verify the saved fuzz state (3)",
+    ]
+    assert repository["publish"]["needs"] == "fuzz"
+    assert repository["publish"].get("if") is None
 
 
 def test_publication_is_recorded_after_the_upload_for_the_next_run() -> None:

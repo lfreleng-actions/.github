@@ -486,11 +486,45 @@ jobs:
           path: '${{ runner.temp }}/fuzz-state'
           key: '${{ steps.restore.outputs.state-key }}'
 
-      # The save step warns and succeeds when its upload fails. Look the
-      # exact key up, and fail when the cache lacks it, so the publish
-      # job never runs for a snapshot the next run cannot restore.
-      - name: 'Verify the saved fuzz state'
+      # The save step warns and succeeds when its upload fails. The cache
+      # can take time to expose a new key, so retry before failing the
+      # exact-key lookup and preventing publish without restorable state.
+      - name: 'Verify the saved fuzz state (1)'
+        id: 'verify-state-1'
         if: ${{ !inputs.dry_run }}
+        # yamllint disable-line rule:line-length
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: '${{ runner.temp }}/fuzz-state'
+          key: '${{ steps.restore.outputs.state-key }}'
+          lookup-only: true
+          fail-on-cache-miss: false
+
+      - name: 'Wait for saved fuzz state (1)'
+        # yamllint disable-line rule:line-length
+        if: ${{ !inputs.dry_run && steps.verify-state-1.outputs.cache-hit != 'true' }}
+        run: sleep 30
+
+      - name: 'Verify the saved fuzz state (2)'
+        id: 'verify-state-2'
+        # yamllint disable-line rule:line-length
+        if: ${{ !inputs.dry_run && steps.verify-state-1.outputs.cache-hit != 'true' }}
+        # yamllint disable-line rule:line-length
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: '${{ runner.temp }}/fuzz-state'
+          key: '${{ steps.restore.outputs.state-key }}'
+          lookup-only: true
+          fail-on-cache-miss: false
+
+      - name: 'Wait for saved fuzz state (2)'
+        # yamllint disable-line rule:line-length
+        if: ${{ !inputs.dry_run && steps.verify-state-1.outputs.cache-hit != 'true' && steps.verify-state-2.outputs.cache-hit != 'true' }}
+        run: sleep 60
+
+      - name: 'Verify the saved fuzz state (3)'
+        # yamllint disable-line rule:line-length
+        if: ${{ !inputs.dry_run && steps.verify-state-1.outputs.cache-hit != 'true' && steps.verify-state-2.outputs.cache-hit != 'true' }}
         # yamllint disable-line rule:line-length
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
