@@ -156,7 +156,7 @@ class Fuzzer:
                 os.killpg(proc.pid, signal.SIGKILL)
             if timed_out:
                 _ = proc.wait()
-        truncate_log(log)
+        truncate_log(log, engine_of(run.path))
         process = Process(phase, name, code, timed_out)
         run.processes.append(process)
         return process, read_log(log)
@@ -334,7 +334,7 @@ class Fuzzer:
             str(state / "corpus"),
         ]
         process, text = self.run(run, "fuzz", args, run.seconds + FUZZ_SLACK)
-        run.executed += executed_units(text)
+        run.executed += executed_units(text, "python")
         found = self.signature(run, text, process)
         retained = (
             found is None
@@ -413,7 +413,7 @@ class Fuzzer:
 
     def go_version(self) -> str:
         """Return the Go version the runner will use, or a placeholder."""
-        return self.go_runner.version()
+        return self.go_runner.version
 
 
 def fuzz_main(args: argparse.Namespace) -> int:

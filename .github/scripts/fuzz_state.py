@@ -28,6 +28,7 @@ from fuzz_common import (
 )
 from fuzz_go import GO_EXECUTED
 from fuzz_record import parse_identities
+from fuzz_state_go_log import compact_go_log
 
 
 def fuzz_budget(count: int, seconds: int, total: int = TOTAL_SECONDS) -> int:
@@ -210,17 +211,19 @@ def save_evidence(directory: Path, evidence: dict[str, list[list[str]]]) -> None
     _ = (directory / EVIDENCE).write_text(json.dumps(kept), encoding="utf-8")
 
 
-def truncate_log(path: Path) -> None:
-    """Keep only the last LOG_LIMIT bytes of a log."""
+def truncate_log(path: Path, engine: str) -> None:
+    """Keep bounded Go traceback evidence or the Python log's tail."""
     if path.stat().st_size > LOG_LIMIT:
-        data = read_regular(path, LOG_LIMIT, tail=True)
+        data = compact_go_log(path) if engine == "go" else None
+        if data is None:
+            data = read_regular(path, LOG_LIMIT, tail=True)
         _ = path.write_bytes(data)
 
 
-def executed_units(text: str) -> int:
-    """Return the last input count reported by either fuzz engine, or 0."""
+def executed_units(text: str, engine: str) -> int:
+    """Return the last input count reported by the selected fuzz engine."""
     found = EXECUTED.findall(text)
-    go_found = GO_EXECUTED.findall(text)
-    if go_found:
-        return int(cast("str", go_found[-1]))
+    if engine == "go":
+        go_found = GO_EXECUTED.findall(text)
+        return int(cast("str", go_found[-1])) if go_found else 0
     return int(cast("str", found[-1])) if found else 0

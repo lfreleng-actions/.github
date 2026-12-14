@@ -69,6 +69,13 @@ SEEDS = (
     ),
 )
 GO_TARGET = "pkg/fuzz_test.go:FuzzOracle"
+GO_INSTRUMENTED_FUNCTIONS = (
+    "classify_go",
+    "go_exception",
+    "go_frame_blocks",
+    "go_function",
+    "go_target",
+)
 
 
 def clean_relative_holds(path: str) -> bool:
@@ -204,13 +211,7 @@ def main() -> None:
     )
     instrument_functions(
         fg,
-        (
-            "classify_go",
-            "go_exception",
-            "go_frames",
-            "go_function",
-            "go_target",
-        ),
+        GO_INSTRUMENTED_FUNCTIONS,
         instrument,
     )
     with tempfile.TemporaryDirectory(prefix="fuzz-log-") as directory:

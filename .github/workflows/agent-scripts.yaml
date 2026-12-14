@@ -76,9 +76,8 @@ jobs:
           # --locked refuses to proceed if uv.lock is out of date.
           uv sync --locked
 
-      # The fuzz publisher's end-to-end test runs a fixture harness
-      # under real Atheris, on the CPython the harness contract names,
-      # and skips when FUZZ_E2E_PYTHON is unset.
+      # The fuzz publisher's end-to-end tests run fixture harnesses under
+      # real Atheris and Go, skipping either engine when its env is unset.
       - name: 'Set up Python for Atheris'
         id: 'atheris-python'
         # yamllint disable-line rule:line-length
@@ -102,6 +101,14 @@ jobs:
             -r .github/fuzz/requirements.txt
           echo "python=${venv}/bin/python" >> "$GITHUB_OUTPUT"
 
+      - name: 'Set up Go for native tests'
+        id: 'go'
+        # yamllint disable-line rule:line-length
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
+        with:
+          go-version: '1.26.0'
+          cache: 'false'
+
       - name: 'Type-check the test suite'
         shell: 'bash'
         run: |
@@ -117,6 +124,7 @@ jobs:
         shell: 'bash'
         env:
           FUZZ_E2E_PYTHON: '${{ steps.atheris.outputs.python }}'
+          FUZZ_E2E_GO: 'true'
         run: |
           set -euo pipefail
           # The suite stubs aislop and gh on PATH and drives git against

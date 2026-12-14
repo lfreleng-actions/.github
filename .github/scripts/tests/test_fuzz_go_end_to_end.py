@@ -27,19 +27,31 @@ func FuzzExample(f *testing.F) {
     f.Add([]byte("safe"))
     f.Fuzz(func(t *testing.T, data []byte) {
         if string(data) == "failing" {
-            t.Error("failure")
+            reportFailure(t)
         }
     })
 }
 """
 FIXED = SOURCE.replace(
-    '        if string(data) == "failing" {\n            t.Error("failure")\n        }\n',
+    '        if string(data) == "failing" {\n            reportFailure(t)\n        }\n',
     "",
 )
+HELPER = """\
+package fuzzgo
+
+import "testing"
+
+func reportFailure(t *testing.T) {
+    t.Error("failure")
+}
+"""
 
 
 def test_real_go_crash_corpus_uses_sha256_prefix(tmp_path: Path) -> None:
     """The native Go crash filename is its input's SHA-256 prefix."""
+    if not os.environ.get("FUZZ_E2E_GO"):
+        msg = "FUZZ_E2E_GO is not set"
+        raise unittest.SkipTest(msg)
     go = shutil.which("go")
     if go is None:
         msg = "Go is not installed"
@@ -157,6 +169,7 @@ def test_real_go_replay_and_fuzz(tmp_path: Path) -> None:
             "module example.com/fuzzgo\n\ngo 1.26.0\n", encoding="utf-8"
         )
         (package / "fuzz_test.go").write_text(SOURCE, encoding="utf-8")
+        (package / "helper_test.go").write_text(HELPER, encoding="utf-8")
     runner = fr.Fuzzer(
         root,
         fr.RunnerTools(
@@ -179,12 +192,18 @@ def test_real_go_replay_and_fuzz(tmp_path: Path) -> None:
     failures = state / "failures"
     failures.mkdir(parents=True)
     (failures / name).write_bytes(data)
-    evidence = {name: [[fc.GO_FAILURE, "", "pkg/fuzz_test.go", "FuzzExample", "9"]]}
+    evidence = {name: [[fc.GO_FAILURE, "", "pkg/helper_test.go", "FuzzExample", "6"]]}
 
     with mock.patch.dict(os.environ, {"GOMAXPROCS": "2"}):
         run = fr.HarnessRun(TARGET, 1)
         known = runner.replay(run, failures, evidence)
         assert any(signature[0] == fc.GO_FAILURE for signature in known)
+        assert (
+            fc.GO_FAILURE,
+            "",
+            "pkg/helper_test.go",
+            "FuzzExample",
+        ) in known
         assert run.processes[0].phase == "replay"
         assert run.processes[0].exit_code != 0
 
