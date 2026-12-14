@@ -204,12 +204,7 @@ def main() -> None:
     )
     instrument_functions(
         fc,
-        (
-            "clean_relative",
-            "inside",
-            "read_regular",
-            "parse_identities",
-        ),
+        ("clean_relative", "inside", "read_regular"),
         instrument,
     )
     instrument_functions(
@@ -219,6 +214,7 @@ def main() -> None:
             "as_list",
             "as_count",
             "handover_file",
+            "parse_identities",
             "load_identities",
             "load_process",
             "load_record",

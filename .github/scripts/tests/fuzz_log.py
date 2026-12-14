@@ -17,6 +17,7 @@ if TYPE_CHECKING:
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import fuzz_common as fc
+import fuzz_go as fg
 
 ROOT = "/home/runner/work/r/r"
 HARNESS = ".github/scripts/tests/fuzz_log.py"
@@ -26,6 +27,8 @@ ALLOWED_RULES = frozenset(
         "fuzz/timeout",
         "fuzz/out-of-memory",
         "fuzz/harness-error",
+        "fuzz/panic",
+        "fuzz/failure",
     }
 )
 BRACKETED_NAMES = frozenset(
@@ -50,7 +53,22 @@ SEEDS = (
     b"\x01\x01=== Timeout: 11s elapsed, timeout=10s ===\n",
     b"\x00\x00",
     b"\x01\x00ERROR: libFuzzer: out-of-memory\n",
+    b"\x00\x00fuzz: elapsed: 1s, execs: 1 (1/sec)\n",
+    b"\x00\x00--- PASS: FuzzOracle/0123456789abcdef0123456789abcdef01234567 (0s)\n",
+    b"\x01\x00panic: runtime error: index out of range\n",
+    b"\x01\x00failure while testing seed corpus entry: seed\n",
+    (
+        b"\x01\x00=== RUN   FuzzOracle/0123456789abcdef0123456789abcdef01234567\n"
+        b"    fuzz_test.go:7: failed\n"
+        b"--- FAIL: FuzzOracle/0123456789abcdef0123456789abcdef01234567 (0s)\n"
+    ),
+    (
+        b"\x01\x00=== RUN   FuzzOther/0123456789abcdef0123456789abcdef01234567\n"
+        b"    fuzz_test.go:7: failed\n"
+        b"--- FAIL: FuzzOther/0123456789abcdef0123456789abcdef01234567 (0s)\n"
+    ),
 )
+GO_TARGET = "pkg/fuzz_test.go:FuzzOracle"
 
 
 def clean_relative_holds(path: str) -> bool:
@@ -140,6 +158,35 @@ def exercise(data: bytes) -> None:
         if not location_holds(location):
             msg = "locate returned an unsafe source location"
             raise AssertionError(msg)
+    go_failure = fg.classify_go(
+        text,
+        exit_code,
+        timed_out=timed_out,
+        target=GO_TARGET,
+        name=None,
+    )
+    if go_failure is not None:
+        if type(go_failure) is not fc.Failure or go_failure.rule not in ALLOWED_RULES:
+            msg = "classify_go returned a value outside its documented contract"
+            raise AssertionError(msg)
+        if go_failure.rule == fc.GO_PANIC and not plain_name_holds(
+            go_failure.exception
+        ):
+            msg = "classify_go returned an unsafe exception name"
+            raise AssertionError(msg)
+        if not isinstance(go_failure.frames, tuple) or not all(
+            type(frame) is fc.Frame
+            and isinstance(frame.path, str)
+            and type(frame.line) is int
+            and isinstance(frame.function, str)
+            for frame in go_failure.frames
+        ):
+            msg = "classify_go returned malformed stack frames"
+            raise AssertionError(msg)
+        go_location = fc.locate(go_failure, ROOT, "pkg/fuzz_test.go", accepts)
+        if not location_holds(go_location):
+            msg = "locate returned an unsafe Go source location"
+            raise AssertionError(msg)
 
 
 def main() -> None:
@@ -153,6 +200,17 @@ def main() -> None:
     instrument_functions(
         fc,
         ("classify", "frames_after", "plain_name", "locate", "clean_relative"),
+        instrument,
+    )
+    instrument_functions(
+        fg,
+        (
+            "classify_go",
+            "go_exception",
+            "go_frames",
+            "go_function",
+            "go_target",
+        ),
         instrument,
     )
     with tempfile.TemporaryDirectory(prefix="fuzz-log-") as directory:
