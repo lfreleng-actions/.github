@@ -1108,6 +1108,57 @@ The central job's Atheris pin lives, hash-pinned and bumped by
 Dependabot, in
 [`.github/fuzz/requirements.txt`](.github/fuzz/requirements.txt).
 
+#### Harness contract, version 1 (Go)
+
+1. **Discovery.** A target is a function declared on a line matching
+   `^func Fuzz[A-Z][A-Za-z0-9_]*\([A-Za-z0-9_]+ \*testing\.F\)` (Scorecard's
+   form, as POSIX ERE) in a tracked regular file (mode `100644` or `100755`)
+   named `*_test.go` at the default-branch head. Every path segment matches
+   `[A-Za-z0-9_.][A-Za-z0-9_.-]*`; none is `.`, `..`, `testdata` or `vendor`,
+   or starts with `.` or `_`. The root holds a tracked `go.mod`, and no
+   directory between the root and the file holds another. Function names are
+   unique per directory, and the declaration text appears at the start of no
+   other `_test.go` line. A target's identity is
+   `<file>:<Function>` (`pkg/constraint/maven_test.go:FuzzMavenRange`); its
+   package is the file's directory.
+2. **Invocation.** The central job runs targets on Linux x86_64.
+   `actions/setup-go` resolves the Go version from the root `go.mod`. It sets
+   `GOTOOLCHAIN=local`, `GOWORK=off`, `GOFLAGS=-mod=readonly`,
+   `CGO_ENABLED=0`, `GOENV=off` and `GOPROXY=off` after downloading modules.
+   It sets no build tags and does not use `-trimpath`.
+   From the root, with `<dir>` as `./<package dir>` or `.`:
+   - Fuzz:
+
+     ```sh
+     go test -run='^$' -fuzz='^FuzzXxx$' -fuzztime=<n>s \
+       -fuzzminimizetime=30s -vet=off \
+       -exec='prlimit --as=2147483648 --' <dir>
+     ```
+
+   - Replay one input placed at
+     `<package dir>/testdata/fuzz/FuzzXxx/<sha1>`:
+
+     ```sh
+     go test -run='^FuzzXxx$/^<sha1>$' -count=1 -v -vet=off \
+       -timeout=10s -exec='prlimit --as=2147483648 --' <dir>
+     ```
+
+3. **Seeds.** The `f.Add` values and the `go test fuzz v1` files in
+   `<package dir>/testdata/fuzz/FuzzXxx/`. All pass under the repository's own
+   `go test ./...`; a failing seed produces `fuzz/harness-error`.
+4. **Verdict.** A contract-breaking input panics or calls `t.Error`/`t.Fatal`;
+   `t.Skip` passes. The verdict depends on the input alone: no clock,
+   randomness, network, credential, environment variable or file outside
+   `t.TempDir()`, and no `os.Exit`.
+5. **Limits.** 10 seconds per input, setup before `f.Fuzz` included, and 2 GiB.
+   Go's fuzz worker aborts an input after 10 seconds itself; a replay uses
+   `-timeout=10s`.
+6. **Imports.** Use the standard library, the module's own packages and
+   dependencies from `go.mod`/`go.sum`. Download them from
+   `proxy.golang.org` and verify against `sum.golang.org`. Do not use cgo,
+   `vendor/` or `go.work`.
+7. **Nothing else.** No fuzz workflow, tool pin or Dependabot entry for one.
+
 ### SARIF alert fingerprints
 
 The publishers upload through the code-scanning REST API, which, unlike
