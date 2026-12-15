@@ -2,9 +2,9 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 The Linux Foundation
 
-# Fuzz one repository and publish what fails; called once per
-# repository by fuzz-sarif-publish.yaml, whose header explains the
-# design.
+# Fuzz one repository's Python harnesses and Go targets, then publish
+# what fails; called once per repository by fuzz-sarif-publish.yaml,
+# whose header explains the design.
 #
 # The fuzz and publish jobs sit either side of a trust boundary:
 #
@@ -77,7 +77,12 @@ on:
         required: true
         type: 'string'
       harnesses:
-        description: 'JSON array of the harness paths discovery found'
+        description: >-
+          JSON array of the harness paths and Go targets discovery found
+        required: true
+        type: 'string'
+      engines:
+        description: 'JSON array of fuzz engines needed by these targets'
         required: true
         type: 'string'
       fuzz_seconds:
@@ -228,6 +233,7 @@ jobs:
           path: '.fuzz-tools'
           persist-credentials: false
           sparse-checkout: |
+            .github/scripts/fuzz_*.py
             .github/scripts/fuzz_common.py
             .github/scripts/fuzz_evidence.py
             .github/scripts/fuzz_publish.py
@@ -252,6 +258,7 @@ jobs:
       # No cache: this job runs untrusted code, and a cache it saved
       # would be restored by trusted jobs elsewhere.
       - name: 'Install uv'
+        if: ${{ contains(fromJSON(inputs.engines), 'python') }}
         # yamllint disable-line rule:line-length
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
         with:
@@ -264,6 +271,7 @@ jobs:
       # takes exact pins alone; --no-config keeps them out of it.
       - name: 'Install the repository and Atheris'
         id: 'venv'
+        if: ${{ contains(fromJSON(inputs.engines), 'python') }}
         shell: bash
         working-directory: 'target'
         env:
@@ -283,6 +291,62 @@ jobs:
             --python "${UV_PROJECT_ENVIRONMENT}/bin/python" \
             --require-hashes --only-binary=:all: -r "${REQUIREMENTS}"
           echo "python=${UV_PROJECT_ENVIRONMENT}/bin/python" >> "$GITHUB_OUTPUT"
+
+      - name: 'Set up Go'
+        if: ${{ contains(fromJSON(inputs.engines), 'go') }}
+        # yamllint disable-line rule:line-length
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
+        with:
+          go-version-file: 'target/go.mod'
+          # A cache saved by the job that runs untrusted code would be
+          # extracted in other jobs.
+          cache: 'false'
+
+      - name: 'Download Go modules'
+        id: 'go'
+        if: ${{ contains(fromJSON(inputs.engines), 'go') }}
+        working-directory: 'target'
+        shell: bash
+        env:
+          GOTOOLCHAIN: 'local'
+          GOWORK: 'off'
+          GOFLAGS: '-mod=readonly'
+          GOENV: 'off'
+          CGO_ENABLED: '0'
+          GOPROXY: 'https://proxy.golang.org'
+          GOSUMDB: 'sum.golang.org'
+          GONOSUMDB: ''
+          GONOSUMCHECK: ''
+          GOPRIVATE: ''
+          GONOPROXY: ''
+          GOINSECURE: ''
+          GOMODCACHE: '${{ runner.temp }}/fuzz-gomodcache'
+          GOCACHE: '${{ runner.temp }}/fuzz-gocache'
+        run: |
+          # Download Go modules
+          set -euo pipefail
+          go mod edit -json | python3 -c '
+          import json
+          import sys
+
+          for replacement in json.load(sys.stdin).get("Replace") or []:
+              target = replacement["New"]
+              if not target.get("Version"):
+                  print(
+                      "::error::versionless Go replacement: " + target["Path"]
+                  )
+                  sys.exit(1)
+          '
+          sumdb_dir="$(mktemp -d "${RUNNER_TEMP}/fuzz-sumdb.XXXXXX")"
+          sumdb_mod="${sumdb_dir}/go.mod"
+          cp go.mod "${sumdb_mod}"
+          # A fresh sum file prevents existing go.sum entries from
+          # bypassing sumdb.
+          GOSUMDB=sum.golang.org GOFLAGS='' \
+            go mod download -modfile="${sumdb_mod}"
+          go mod download
+          go mod verify
+          echo "go=$(command -v go)" >> "$GITHUB_OUTPUT"
 
       # The restore job's outputs are as hostile as its artifact: take
       # only an artifact ID, and only a key this repository's state
@@ -365,8 +429,10 @@ jobs:
         env:
           PYTHON: '${{ steps.setup-python.outputs.python-path }}'
           FUZZ_PYTHON: '${{ steps.venv.outputs.python }}'
+          FUZZ_GO: '${{ steps.go.outputs.go }}'
           SCRIPT: '.fuzz-tools/.github/scripts/fuzz_publish.py'
           HARNESSES: '${{ inputs.harnesses }}'
+          ENGINES: '${{ inputs.engines }}'
           COMMIT: '${{ inputs.commit }}'
           FUZZ_SECONDS: '${{ inputs.fuzz_seconds }}'
           RESTORED_KEY: '${{ steps.restore.outputs.matched-key }}'
@@ -374,18 +440,30 @@ jobs:
         run: |
           # Replay and fuzz the harnesses
           set -euo pipefail
-          "${PYTHON}" -I "${SCRIPT}" fuzz \
-            "--root=${GITHUB_WORKSPACE}/target" \
-            "--source-root=${GITHUB_WORKSPACE}/source" \
-            "--python=${FUZZ_PYTHON}" \
-            "--harnesses=${HARNESSES}" \
-            "--state=${RUNNER_TEMP}/fuzz-state" \
-            "--output=${RUNNER_TEMP}/fuzz-handover" \
-            "--commit=${COMMIT}" \
-            "--fuzz-seconds=${FUZZ_SECONDS}" \
-            "--restored-key=${RESTORED_KEY}" \
-            "--published=${PUBLISHED}" \
+          args=(
+            fuzz
+            "--root=${GITHUB_WORKSPACE}/target"
+            "--source-root=${GITHUB_WORKSPACE}/source"
+            "--harnesses=${HARNESSES}"
+            "--state=${RUNNER_TEMP}/fuzz-state"
+            "--output=${RUNNER_TEMP}/fuzz-handover"
+            "--commit=${COMMIT}"
+            "--fuzz-seconds=${FUZZ_SECONDS}"
+            "--restored-key=${RESTORED_KEY}"
+            "--published=${PUBLISHED}"
             "--binding=${RUNNER_TEMP}/fuzz-restored/fuzz-evidence/binding.json"
+          )
+          if jq -e 'index("python") != null' <<< "${ENGINES}" > /dev/null; then
+            args+=("--python=${FUZZ_PYTHON}")
+          fi
+          if jq -e 'index("go") != null' <<< "${ENGINES}" > /dev/null; then
+            args+=(
+              "--go=${FUZZ_GO}"
+              "--go-modcache=${RUNNER_TEMP}/fuzz-gomodcache"
+              "--go-cache=${RUNNER_TEMP}/fuzz-gocache"
+            )
+          fi
+          "${PYTHON}" -I "${SCRIPT}" "${args[@]}"
 
       # The 'fuzz-handover-' prefix keeps a repository whose name starts
       # with a dot from producing a hidden artifact name; the run
@@ -408,11 +486,45 @@ jobs:
           path: '${{ runner.temp }}/fuzz-state'
           key: '${{ steps.restore.outputs.state-key }}'
 
-      # The save step warns and succeeds when its upload fails. Look the
-      # exact key up, and fail when the cache lacks it, so the publish
-      # job never runs for a snapshot the next run cannot restore.
-      - name: 'Verify the saved fuzz state'
+      # The save step warns and succeeds when its upload fails. The cache
+      # can take time to expose a new key, so retry before failing the
+      # exact-key lookup and preventing publish without restorable state.
+      - name: 'Verify the saved fuzz state (1)'
+        id: 'verify-state-1'
         if: ${{ !inputs.dry_run }}
+        # yamllint disable-line rule:line-length
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: '${{ runner.temp }}/fuzz-state'
+          key: '${{ steps.restore.outputs.state-key }}'
+          lookup-only: true
+          fail-on-cache-miss: false
+
+      - name: 'Wait for saved fuzz state (1)'
+        # yamllint disable-line rule:line-length
+        if: ${{ !inputs.dry_run && steps.verify-state-1.outputs.cache-hit != 'true' }}
+        run: sleep 30
+
+      - name: 'Verify the saved fuzz state (2)'
+        id: 'verify-state-2'
+        # yamllint disable-line rule:line-length
+        if: ${{ !inputs.dry_run && steps.verify-state-1.outputs.cache-hit != 'true' }}
+        # yamllint disable-line rule:line-length
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: '${{ runner.temp }}/fuzz-state'
+          key: '${{ steps.restore.outputs.state-key }}'
+          lookup-only: true
+          fail-on-cache-miss: false
+
+      - name: 'Wait for saved fuzz state (2)'
+        # yamllint disable-line rule:line-length
+        if: ${{ !inputs.dry_run && steps.verify-state-1.outputs.cache-hit != 'true' && steps.verify-state-2.outputs.cache-hit != 'true' }}
+        run: sleep 60
+
+      - name: 'Verify the saved fuzz state (3)'
+        # yamllint disable-line rule:line-length
+        if: ${{ !inputs.dry_run && steps.verify-state-1.outputs.cache-hit != 'true' && steps.verify-state-2.outputs.cache-hit != 'true' }}
         # yamllint disable-line rule:line-length
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
@@ -466,6 +578,7 @@ jobs:
           path: '.fuzz-tools'
           persist-credentials: false
           sparse-checkout: |
+            .github/scripts/fuzz_*.py
             .github/scripts/fuzz_common.py
             .github/scripts/fuzz_evidence.py
             .github/scripts/fuzz_publish.py

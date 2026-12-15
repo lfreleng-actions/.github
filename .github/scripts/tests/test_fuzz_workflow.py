@@ -13,16 +13,22 @@ environment.
 
 from __future__ import annotations
 
+import json
+import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
+import textwrap
+import unittest
 from pathlib import Path
 from typing import cast
 
 WORKFLOWS = Path(__file__).resolve().parents[2] / "workflows"
 CALLER = WORKFLOWS / "fuzz-sarif-publish.yaml"
 REPOSITORY = WORKFLOWS / "fuzz-sarif-repository.yaml"
+AGENT_SCRIPTS = WORKFLOWS / "agent-scripts.yaml"
 PINNED = re.compile(r"[\w.-]+/[\w./-]+@[0-9a-f]{40}")
 TOOLS = ".fuzz-tools/.github/scripts/"
 Node = dict[str, object]
@@ -167,13 +173,361 @@ def test_fuzz_job_holds_nothing() -> None:
     assert all("token" not in item for item in checkouts)
 
 
+def test_fuzz_and_publish_sparse_checkouts_include_all_fuzz_modules(
+    tmp_path: Path,
+) -> None:
+    """Publisher imports start with only the files each job checks out."""
+    for job_name in ("fuzz", "publish"):
+        checkout = [
+            step
+            for step in steps(jobs(REPOSITORY)[job_name])
+            if step.get("name") in {"Checkout fuzz tools", "Checkout SARIF tools"}
+        ]
+        [step] = checkout
+        patterns = str(cast("Node", step["with"])["sparse-checkout"]).splitlines()
+        assert ".github/scripts/fuzz_*.py" in patterns
+        root = tmp_path / job_name
+        root.mkdir()
+        for pattern in patterns:
+            for source in Path().glob(pattern):
+                if source.is_file():
+                    target = root / source
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copyfile(source, target)
+        result = subprocess.run(
+            [
+                sys.executable,
+                "-I",
+                str(root / ".github/scripts/fuzz_publish.py"),
+                "fuzz",
+                "--help",
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert result.returncode == 0, result.stderr
+
+
 def test_only_the_fuzz_job_runs_harnesses() -> None:
     """Only the fuzz job installs the repository or invokes the fuzz side."""
     for path in (CALLER, REPOSITORY):
         for name, job in jobs(path).items():
             body = text(job)
-            runs_code = "uv sync" in body or re.search(r"\bfuzz \\", body)
-            assert bool(runs_code) == (path == REPOSITORY and name == "fuzz"), name
+            invocations = [
+                step
+                for step in steps(job)
+                if re.search(r"(?m)^\s*fuzz\s*$", str(step.get("run", "")))
+                and re.search(
+                    r'"\$\{PYTHON\}"\s+-I\s+"\$\{SCRIPT\}"'
+                    r'\s+"\$\{args\[@\]\}"',
+                    str(step.get("run", "")),
+                )
+            ]
+            should_fuzz = path == REPOSITORY and name == "fuzz"
+            assert len(invocations) == int(should_fuzz), name
+            runs_code = (
+                "uv sync" in body
+                or bool(invocations)
+                or re.search(r"(?m)^\s*go (?:mod|test)\b", body)
+            )
+            assert bool(runs_code) == should_fuzz, name
+
+
+def test_ci_runs_native_go_contract_tests() -> None:
+    """CI installs Go 1.26 and opts into the real Go end-to-end tests."""
+    test_job = jobs(AGENT_SCRIPTS)["test"]
+    test_steps = steps(test_job)
+    [setup] = [
+        step for step in test_steps if step.get("name") == "Set up Go for native tests"
+    ]
+    assert re.fullmatch(r"[\w.-]+/[\w./-]+@[0-9a-f]{40}", str(setup["uses"]))
+    assert re.search(
+        r"actions/setup-go@[0-9a-f]{40}\s+# v[0-9]",
+        AGENT_SCRIPTS.read_text(encoding="utf-8"),
+    )
+    setup_with = cast("Node", setup["with"])
+    assert setup_with["go-version"] == "1.26.0"
+    assert setup_with["cache"] == "false"
+    [contract_tests] = [
+        step for step in test_steps if step.get("name") == "Run the contract tests"
+    ]
+    env = cast("dict[str, str]", contract_tests["env"])
+    assert env["FUZZ_E2E_GO"] == "true"
+
+
+def test_go_setup_isolated_to_fuzz_and_verified_without_a_cache() -> None:
+    """Go installs and module downloads run only in the secret-free fuzz job."""
+    repository = jobs(REPOSITORY)
+    fuzz = steps(repository["fuzz"])
+    [setup] = [step for step in fuzz if step.get("name") == "Set up Go"]
+    assert re.fullmatch(r"[\w.-]+/[\w./-]+@[0-9a-f]{40}", str(setup["uses"]))
+    assert re.search(
+        r"actions/setup-go@[0-9a-f]{40}\s+# v[0-9]",
+        REPOSITORY.read_text(encoding="utf-8"),
+    )
+    setup_with = cast("Node", setup["with"])
+    assert setup_with["go-version-file"] == "target/go.mod"
+    assert setup_with["cache"] == "false"
+    publish = steps(repository["publish"])
+    assert not any(step.get("name") == "Set up Go" for step in publish)
+    assert re.search(r"(?m)^\s*go (?:mod|test|list)\b", text(publish)) is None
+    [download] = [step for step in fuzz if step.get("id") == "go"]
+    assert download.get("if") == "${{ contains(fromJSON(inputs.engines), 'go') }}"
+    assert download["working-directory"] == "target"
+    env = cast("dict[str, str]", download["env"])
+    assert env["GOPROXY"] == "https://proxy.golang.org"
+    assert env["GOSUMDB"] == "sum.golang.org"
+    assert env["GOMODCACHE"] == "${{ runner.temp }}/fuzz-gomodcache"
+    assert env["GOCACHE"] == "${{ runner.temp }}/fuzz-gocache"
+    for key in ("GONOSUMDB", "GONOSUMCHECK", "GOPRIVATE", "GONOPROXY", "GOINSECURE"):
+        assert env[key] == ""
+    assert "go mod download" in str(download["run"])
+    assert "go mod verify" in str(download["run"])
+    download_script = str(download["run"])
+    assert (
+        download_script.index("go mod edit -json")
+        < download_script.index("go mod download -modfile=")
+        < download_script.index("\ngo mod download\n")
+        < download_script.index("go mod verify")
+    )
+    assert "versionless Go replacement" in download_script
+    assert "GOSUMDB=sum.golang.org GOFLAGS=" in download_script
+    assert "command -v go" in str(download["run"])
+    for step in fuzz:
+        if step.get("name") in {"Install uv", "Install the repository and Atheris"}:
+            assert step.get("if") == (
+                "${{ contains(fromJSON(inputs.engines), 'python') }}"
+            )
+
+
+def test_go_download_accepts_no_replacements_and_rejects_local(tmp_path: Path) -> None:
+    """Run the actual download script on modules with and without replacements."""
+    if shutil.which("go") is None:
+        msg = "go is not installed"
+        raise unittest.SkipTest(msg)
+    bash = shutil.which("bash")
+    assert bash is not None
+    workflow = REPOSITORY.read_text(encoding="utf-8")
+    step = workflow.split("      - name: 'Download Go modules'\n", 1)[1]
+    script = textwrap.dedent(
+        step.split("        run: |\n", 1)[1].split("\n      # The restore job", 1)[0]
+    )
+    env = os.environ.copy()
+    env.update(
+        {
+            "RUNNER_TEMP": str(tmp_path),
+            "GITHUB_OUTPUT": str(tmp_path / "output"),
+            "GOTOOLCHAIN": "local",
+            "GOWORK": "off",
+            "GOFLAGS": "-mod=readonly",
+            "GOENV": "off",
+            "CGO_ENABLED": "0",
+            "GOPROXY": "off",
+            "GOMODCACHE": str(tmp_path / "modcache"),
+            "GOCACHE": str(tmp_path / "gocache"),
+        }
+    )
+    module = tmp_path / "go.mod"
+    module.write_text("module example.com/test\n\ngo 1.20\n", encoding="utf-8")
+    result = subprocess.run(
+        [bash, "-c", script],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    assert "go=" in (tmp_path / "output").read_text(encoding="utf-8")
+
+    module.write_text(
+        "module example.com/test\n\ngo 1.20\nreplace example.com/other => ./other\n",
+        encoding="utf-8",
+    )
+    result = subprocess.run(
+        [bash, "-c", script],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode != 0
+    assert "::error::versionless Go replacement: ./other" in result.stdout
+
+
+def test_selection_finds_mixed_go_and_python_targets_with_git_alone() -> None:
+    """Selection handles engine mixes, nested modules and invalid Go targets."""
+    [step] = [
+        item
+        for item in steps(jobs(CALLER)["select"])
+        if item.get("name") == "Find harnesses at each default-branch head"
+    ]
+    script = str(step["run"])
+    git = shutil.which("git")
+    bash = shutil.which("bash")
+    jq = shutil.which("jq")
+    assert git is not None
+    assert bash is not None
+    if jq is None:
+        msg = "jq is not installed"
+        raise unittest.SkipTest(msg)
+    with tempfile.TemporaryDirectory() as temporary:
+        base = Path(temporary)
+        org = base / "org"
+        org.mkdir()
+        global_config = base / "gitconfig"
+        subprocess.run(
+            [
+                git,
+                "config",
+                "--file",
+                str(global_config),
+                "protocol.file.allow",
+                "always",
+            ],
+            check=True,
+        )
+        outputs: dict[str, dict[str, object]] = {}
+        variants = {
+            "python-only": {
+                "fuzz/f.py": "import " + "atheris\n",
+            },
+            "go-symlink": {
+                "go.mod": "@symlink:go.real",
+                "go.real": "module example.com/go-link\ngo 1.23\n",
+                "fuzz/f.py": "import " + "atheris\n",
+                "pkg/target_test.go": (
+                    "package pkg\nfunc FuzzRelease(f *testing.F) {}\n"
+                ),
+            },
+            "go-only": {
+                "go.mod": "module example.com/go-only\ngo 1.23\n",
+                "pkg/target_test.go": "package pkg\nfunc FuzzRelease(f *testing.F) {}\n",
+            },
+            "mixed": {
+                "go.mod": "module example.com/mixed\ngo 1.23\n",
+                "fuzz/f.py": "import " + "atheris\n",
+                "pkg/target_test.go": (
+                    "package pkg\n"
+                    "func FuzzRelease(f *testing.F) {}\n"
+                    "func Fuzzx(f *testing.F) {}\n"
+                    "func FuzzWrong(f testing.F) {}\n"
+                ),
+                "pkg/duplicate_test.go": "package pkg\nfunc FuzzRepeat(f *testing.F) {}\n",
+                "pkg/repeat_test.go": "package pkg\nfunc FuzzRepeat(f *testing.F) {}\n",
+                "other/duplicate_test.go": (
+                    "package other\nfunc FuzzSameText(f *testing.F) {}\n"
+                ),
+                "other/same_test.go": (
+                    "package other\nfunc FuzzSameText(f *testing.F) {}\n"
+                ),
+                "pkg/testdata/hidden_test.go": (
+                    "package hidden\nfunc FuzzHidden(f *testing.F) {}\n"
+                ),
+                "pkg/vendor/hidden_test.go": (
+                    "package hidden\nfunc FuzzVendor(f *testing.F) {}\n"
+                ),
+                "nested/go.mod": "module example.com/mixed/nested\ngo 1.23\n",
+                "nested/pkg/nested_test.go": (
+                    "package nested\nfunc FuzzNested(f *testing.F) {}\n"
+                ),
+            },
+        }
+        for name, files in variants.items():
+            bare = org / f"{name}.git"
+            work = base / f"{name}-work"
+            subprocess.run(
+                [git, "init", "--bare", str(bare)],
+                capture_output=True,
+                check=True,
+            )
+            subprocess.run(
+                [git, "init", "-b", "main", str(work)],
+                capture_output=True,
+                check=True,
+            )
+            subprocess.run(
+                [git, "-C", str(work), "config", "user.name", "Test"],
+                check=True,
+            )
+            subprocess.run(
+                [git, "-C", str(work), "config", "user.email", "test@example.invalid"],
+                check=True,
+            )
+            for path, content in files.items():
+                target = work / path
+                target.parent.mkdir(parents=True, exist_ok=True)
+                if content.startswith("@symlink:"):
+                    target.symlink_to(content.removeprefix("@symlink:"))
+                else:
+                    target.write_text(content, encoding="utf-8")
+            subprocess.run([git, "-C", str(work), "add", "."], check=True)
+            subprocess.run(
+                [git, "-C", str(work), "commit", "-m", "fixture"],
+                capture_output=True,
+                check=True,
+            )
+            subprocess.run(
+                [git, "-C", str(work), "push", str(bare), "main"],
+                capture_output=True,
+                check=True,
+            )
+            subprocess.run(
+                [
+                    git,
+                    "config",
+                    "--file",
+                    str(global_config),
+                    f"url.file://{org}/.insteadOf",
+                    "https://github.com/testorg/",
+                ],
+                check=True,
+            )
+            output = base / f"{name}-output"
+            result = subprocess.run(
+                [bash, "-c", script],
+                capture_output=True,
+                text=True,
+                check=False,
+                env={
+                    "TOKEN": "test-token",
+                    "ORG": "testorg",
+                    "MATRIX": json.dumps([{"repo": name, "default_branch": "main"}]),
+                    "RUNNER_TEMP": str(base),
+                    "GITHUB_OUTPUT": str(output),
+                    "GIT_CONFIG_GLOBAL": str(global_config),
+                },
+            )
+            if result.returncode:
+                raise AssertionError(result.stdout + result.stderr)
+            line = output.read_text(encoding="utf-8").splitlines()[0]
+            matrix = json.loads(line.removeprefix("matrix="))
+            assert len(matrix) == 1
+            outputs[name] = {
+                "harnesses": json.loads(matrix[0]["harnesses"]),
+                "engines": json.loads(matrix[0]["engines"]),
+            }
+        assert outputs["python-only"] == {
+            "harnesses": ["fuzz/f.py"],
+            "engines": ["python"],
+        }
+        assert outputs["go-only"] == {
+            "harnesses": ["pkg/target_test.go:FuzzRelease"],
+            "engines": ["go"],
+        }
+        assert outputs["go-symlink"] == {
+            "harnesses": ["fuzz/f.py"],
+            "engines": ["python"],
+        }
+        assert outputs["mixed"] == {
+            "harnesses": [
+                "fuzz/f.py",
+                "pkg/target_test.go:FuzzRelease",
+            ],
+            "engines": ["go", "python"],
+        }
 
 
 def test_atheris_install_reads_no_uv_settings_from_the_target() -> None:
@@ -353,21 +707,71 @@ def test_bad_fuzz_seconds_is_refused_before_any_repository_job() -> None:
 
 
 def test_fuzz_job_fails_unless_the_cache_holds_its_state() -> None:
-    """The save is looked up by its exact key, which must hit, before publish."""
-    fuzz = steps(jobs(REPOSITORY)["fuzz"])
+    """Retry the exact-key lookup, then fail before publish if it still misses."""
+    repository = jobs(REPOSITORY)
+    fuzz_job = repository["fuzz"]
+    fuzz = steps(fuzz_job)
     [save] = [
         s for s in fuzz if str(s.get("uses", "")).startswith("actions/cache/save@")
     ]
     after = fuzz[fuzz.index(save) + 1 :]
-    [verify] = [
+    verifies = [
         s for s in after if str(s.get("uses", "")).startswith("actions/cache/restore@")
     ]
-    options = cast("Node", verify["with"])
-    assert options["key"] == cast("Node", save["with"])["key"]
-    assert options["lookup-only"] == "true"
-    assert options["fail-on-cache-miss"] == "true"
-    assert "restore-keys" not in options
-    assert verify.get("if") == save.get("if")
+    assert [step.get("name") for step in verifies] == [
+        "Verify the saved fuzz state (1)",
+        "Verify the saved fuzz state (2)",
+        "Verify the saved fuzz state (3)",
+    ]
+    assert [cast("Node", step["with"])["fail-on-cache-miss"] for step in verifies] == [
+        "false",
+        "false",
+        "true",
+    ]
+    saved_key = cast("Node", save["with"])["key"]
+    expected_conditions = (
+        "${{ !inputs.dry_run }}",
+        "${{ !inputs.dry_run && steps.verify-state-1.outputs.cache-hit != 'true' }}",
+        (
+            "${{ !inputs.dry_run && "
+            "steps.verify-state-1.outputs.cache-hit != 'true' && "
+            "steps.verify-state-2.outputs.cache-hit != 'true' }}"
+        ),
+    )
+    for index, (verify, condition) in enumerate(
+        zip(verifies, expected_conditions, strict=True), start=1
+    ):
+        options = cast("Node", verify["with"])
+        assert options["key"] == saved_key
+        assert options["path"] == cast("Node", save["with"])["path"]
+        assert options["lookup-only"] == "true"
+        assert "restore-keys" not in options
+        assert verify.get("if") == condition
+        assert verify.get("id") == (f"verify-state-{index}" if index < 3 else None)
+
+    waits = [step for step in after if str(step.get("name", "")).startswith("Wait")]
+    assert [step.get("name") for step in waits] == [
+        "Wait for saved fuzz state (1)",
+        "Wait for saved fuzz state (2)",
+    ]
+    assert [step.get("run") for step in waits] == ["sleep 30", "sleep 60"]
+    assert [step.get("if") for step in waits] == list(expected_conditions[1:])
+    retry_names = {
+        "Verify the saved fuzz state (1)",
+        "Wait for saved fuzz state (1)",
+        "Verify the saved fuzz state (2)",
+        "Wait for saved fuzz state (2)",
+        "Verify the saved fuzz state (3)",
+    }
+    assert [step.get("name") for step in after if step.get("name") in retry_names] == [
+        "Verify the saved fuzz state (1)",
+        "Wait for saved fuzz state (1)",
+        "Verify the saved fuzz state (2)",
+        "Wait for saved fuzz state (2)",
+        "Verify the saved fuzz state (3)",
+    ]
+    assert repository["publish"]["needs"] == "fuzz"
+    assert repository["publish"].get("if") is None
 
 
 def test_publication_is_recorded_after_the_upload_for_the_next_run() -> None:

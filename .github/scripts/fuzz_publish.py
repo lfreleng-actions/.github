@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 The Linux Foundation
-"""Fuzz a repository's Python harnesses and turn what fails into SARIF.
+"""Fuzz a repository's Python harnesses and Go targets into SARIF.
 
 fuzz-sarif-repository.yaml runs this script on both sides of a trust
 boundary:
@@ -28,7 +28,8 @@ boundary:
   handed-over binding, for the previous analysis, already holds it.
 
 Usage:
-  fuzz_publish.py fuzz --root=DIR --source-root=DIR --python=PATH
+  fuzz_publish.py fuzz --root=DIR --source-root=DIR
+      [--python=PATH] [--go=PATH] [--go-modcache=DIR] [--go-cache=DIR]
       --harnesses=JSON --state=DIR --output=DIR --commit=SHA
       [--fuzz-seconds=N] [--restored-key=KEY] [--published=true|false]
       [--binding=FILE]
@@ -82,7 +83,10 @@ def main(argv: list[str] | None = None) -> int:
     _ = fuzz.add_argument(
         "--source-root", required=True, help="pristine checkout of the commit"
     )
-    _ = fuzz.add_argument("--python", required=True, help="interpreter with Atheris")
+    _ = fuzz.add_argument("--python", help="interpreter with Atheris")
+    _ = fuzz.add_argument("--go", help="Go executable")
+    _ = fuzz.add_argument("--go-modcache", help="Go module cache directory")
+    _ = fuzz.add_argument("--go-cache", help="Go build cache directory")
     _ = fuzz.add_argument("--harnesses", required=True, help="JSON array of paths")
     _ = fuzz.add_argument("--state", required=True, help="saved state directory")
     _ = fuzz.add_argument("--output", required=True, help="handover directory")
