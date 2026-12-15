@@ -756,28 +756,63 @@ Repositories then move off pre-commit.ci in batches.
 
 #### Hook selection
 
-Two variables, set on the organisation or overridden per repository,
-select the hooks a run covers:
+On the organisation ruleset, variables set on the organisation or
+overridden per repository select the hooks a run covers. A thin
+caller's inputs take precedence over the corresponding variables.
 
 <!-- markdownlint-disable MD013 -->
 
-| Variable             | Value                  | Effect                                                                                  |
-| -------------------- | ---------------------- | --------------------------------------------------------------------------------------- |
-| `LINTING_MODE`       | unset, or `ci-skipped` | Runs the hooks listed under `ci.skip`, the ones pre-commit.ci cannot run (the default)  |
-| `LINTING_MODE`       | `all`                  | Runs every hook, for a repository migrated off pre-commit.ci                            |
-| `LINTING_MODE`       | any other value        | Runs every hook, as `all` does                                                          |
-| `LINTING_SKIP_HOOKS` | hook ids               | Leaves those hooks out, for hooks another CI job in the repository already runs         |
+| Variable             | Value                  | Effect                                                          |
+| -------------------- | ---------------------- | --------------------------------------------------------------- |
+| `LINTING_MODE`       | unset, `all`, or other | Runs every hook (the default)                                   |
+| `LINTING_MODE`       | `ci-skipped`           | Runs hooks listed under `ci.skip`                               |
+| `LINTING_SKIP_HOOKS` | hook ids               | Leaves those hooks out when another CI job already runs them    |
 
 <!-- markdownlint-enable MD013 -->
 
-An unrecognised `LINTING_MODE` falls back to running every hook, so a
-typo costs duplicated work rather than a green check over fewer hooks.
-A repository with nothing to lint, such as one without a
+Variables do not reach pull requests from forks, so fork contributions
+use the default and run every hook unless a thin caller passes inputs.
+An unrecognised mode also runs every hook, so a typo costs duplicated
+work rather than a green check over fewer hooks. A non-empty `hooks`
+selection takes precedence over `mode`.
+
+All mode reports `Linting / Lint plan` and
+`Linting / Lint: lint-all`. In `ci-skipped` mode or when a caller sets
+`hooks`, the reusable names per-hook checks `Lint: <hook>`. A
+repository with nothing to lint, such as one without a
 `.pre-commit-config.yaml`, gets a fast green exit.
 
 The reusable **fails** a run whose `ci.skip` names a hook the
 configuration does not define. Remove a hook and its `ci.skip` entry in
 the same change.
+
+#### Calling from a repository
+
+A thin caller can select the mode or hooks, exclude hooks, set
+the timeout, or opt in to commit-message checks:
+
+<!-- markdownlint-disable MD013 -->
+
+```yaml
+name: Linting
+on:
+  pull_request:
+jobs:
+  linting:
+    uses: lfreleng-actions/.github/.github/workflows/linting.yaml@<commit sha>  # <tag>
+    with:
+      mode: ci-skipped
+      hooks: check-yaml trailing-whitespace gitlint
+      commit_range: '${{ github.event.pull_request.base.sha }}..${{ github.event.pull_request.head.sha }}'
+```
+
+<!-- markdownlint-enable MD013 -->
+
+`hooks` takes precedence over `mode`; `skip_hooks` leaves out selected
+hooks, and `timeout_minutes` defaults to 30. Commit-message checking is
+off by default because Dependabot commits lack the sign-off required by
+gitlint. A repository included in the organisation ruleset and running
+its own caller runs linting twice.
 
 #### Enabling linting org-wide
 
@@ -824,21 +859,21 @@ Watch for two effects during the rollout:
 #### Migrating a repository off pre-commit.ci
 
 1. Confirm `prek run --all-files` passes on the default branch.
-2. Set the repository variable:
-
-   ```bash
-   gh variable set LINTING_MODE --body all \
-     --repo lfreleng-actions/<repository>
-   ```
-
+2. Check the effective `LINTING_MODE`, including organisation and
+   repository variables. When the effective mode is `ci-skipped`, set
+   a repository override to `all`, or change the value at its source;
+   do not remove a repository override while an organisation variable
+   would restore `ci-skipped`.
 3. Remove the repository from the pre-commit.ci app's repository
    access.
 4. Delete any local caller of the linting reusable workflow.
 
+Setting `LINTING_MODE=all` is not needed when the effective mode
+already defaults to all hooks. Use Dependabot's `pre-commit` package
+ecosystem to replace pre-commit.ci's weekly autoupdate pull requests.
+
 Under `all` the workflow ignores the `ci:` block of
 `.pre-commit-config.yaml`, so leaving it in place does no harm.
-pre-commit.ci's weekly autoupdate pull requests stop once the app loses
-access; the repository needs another way to bump its hook pins.
 
 ### Organisation-wide fuzz SARIF publisher
 
