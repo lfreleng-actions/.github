@@ -11,19 +11,17 @@
 # lfreleng-actions/generic-workflows; see that repository's
 # docs/linting.md for the full reference.
 #
-# Two variables, set on the organisation or overridden per
-# repository, select what runs:
+# Thin callers can select hooks with workflow_call inputs. On the
+# organisation ruleset, two variables select what runs:
 #
-#   LINTING_MODE        Empty or 'ci-skipped' (the default) runs only
-#                       the hooks the configuration lists under
-#                       'ci.skip', the ones pre-commit.ci cannot run.
-#                       'all' runs every hook, for a repository
-#                       migrated off pre-commit.ci. Any other value
-#                       also runs every hook, so a typo costs
-#                       duplicated work rather than a green check
-#                       over fewer hooks.
+#   LINTING_MODE        'ci-skipped' runs only the hooks the
+#                       configuration lists under 'ci.skip'. Unset,
+#                       'all' or any other value runs every hook.
 #   LINTING_SKIP_HOOKS  Hook ids to leave out, for hooks another CI
 #                       job in the repository already runs.
+#
+# Fork pull requests cannot see repository or organisation variables,
+# so they use the default and run every hook.
 #
 # A repository with nothing to lint (no .pre-commit-config.yaml, or no
 # hook left once the selection applies) gets a fast green exit: the
@@ -40,6 +38,33 @@ name: 'Linting 🧹'
 # yamllint disable-line rule:truthy
 on:
   pull_request:
+  workflow_call:
+    inputs:
+      mode:
+        description: 'all or ci-skipped; overrides LINTING_MODE'
+        required: false
+        type: string
+        default: ''
+      hooks:
+        description: 'Space- or comma-separated hook ids to run only'
+        required: false
+        type: string
+        default: ''
+      skip_hooks:
+        description: 'Hook ids to leave out; overrides LINTING_SKIP_HOOKS'
+        required: false
+        type: string
+        default: ''
+      commit_range:
+        description: 'Optional <from>..<to> range for commit-msg hooks'
+        required: false
+        type: string
+        default: ''
+      timeout_minutes:
+        description: 'Timeout for the lint job'
+        required: false
+        type: number
+        default: 30
 
 permissions: {}
 
@@ -63,8 +88,11 @@ jobs:
     permissions:
       contents: read
     with:
-      # Unset or 'ci-skipped' runs the 'ci.skip' hooks alone; 'all' and
-      # any unrecognised value run every hook.
+      # Explicit hooks take precedence; otherwise input mode overrides
+      # the variable, and an unset or unrecognised mode runs every hook.
+      hooks: ${{ inputs.hooks }}
       # yamllint disable-line rule:line-length
-      ci_skipped: ${{ vars.LINTING_MODE == '' || vars.LINTING_MODE == 'ci-skipped' }}
-      skip_hooks: '${{ vars.LINTING_SKIP_HOOKS }}'
+      ci_skipped: ${{ !inputs.hooks && (inputs.mode || vars.LINTING_MODE) == 'ci-skipped' }}
+      skip_hooks: '${{ inputs.skip_hooks || vars.LINTING_SKIP_HOOKS }}'
+      commit_range: ${{ inputs.commit_range }}
+      timeout_minutes: ${{ inputs.timeout_minutes || 30 }}
