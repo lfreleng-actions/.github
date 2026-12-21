@@ -65,7 +65,7 @@ wheels = [
 
 [[package]]
 name = "gha-workflow-linter"
-version = "1.15.0"
+version = "1.16.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "httpx" },
@@ -80,9 +80,9 @@ dependencies = [
     { name = "typer" },
     { name = "typing-extensions" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/a1/7f/cb6544d53dd06fd443511615effa20ae2745aa0ab2e851da6e0ea646e703/gha_workflow_linter-1.15.0.tar.gz", hash = "sha256:9e7c26d2d5f33df31e22e187dd29d29e88f64014a949d5db2c8db4a0c9bfcb68", size = 1024441, upload-time = "2026-12-10T12:43:32.741Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/cc/0e/f5eb43d6f93388d425dc9a2ec1f20bb8b06c8e8911a620a7374bd9409e5c/gha_workflow_linter-1.16.0.tar.gz", hash = "sha256:c28b2f0d05f3cc6890973ac69e1e50408188d5a52887123dc997097c495b78f1", size = 1033408, upload-time = "2026-12-14T23:46:09.647Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/3a/49/38c4c2604178fa24dedb24404fd41b87d28eb1c62ee53ac425413512289e/gha_workflow_linter-1.15.0-py3-none-any.whl", hash = "sha256:87355ef3b34b13598df978330f2cd9c39ee511ba5a85a4c517b40bf014c0d9df", size = 422980, upload-time = "2026-12-10T12:43:30.877Z" },
+    { url = "https://files.pythonhosted.org/packages/1d/d5/4204637fb6c2cd5d5ddfd027fbc3f6fadd3a766c6f313c6876b6187c5493/gha_workflow_linter-1.16.0-py3-none-any.whl", hash = "sha256:72e90d2b825cf507812c7c01a29af5aa5aa6c707eebc4cde526da7ae77fa6af7", size = 429293, upload-time = "2026-12-14T23:46:08.074Z" },
 ]
 
 [[package]]
@@ -161,7 +161,7 @@ dev = [
     { name = "basedpyright", specifier = "==1.40.2" },
     { name = "pytest", specifier = "==9.2.0" },
 ]
-sweep = [{ name = "gha-workflow-linter", specifier = "==1.15.0" }]
+sweep = [{ name = "gha-workflow-linter", specifier = "==1.16.0" }]
 
 [[package]]
 name = "markdown-it-py"
