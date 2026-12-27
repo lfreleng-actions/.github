@@ -59,3 +59,24 @@ updates:
       prefix: 'Build(deps)'
     cooldown:
       default-days: 7
+
+  # .pre-commit-config.yaml: the hook revisions, and the Python and Node
+  # hooks' additional_dependencies. Dependabot names a hook by its
+  # repository URL, so the cooldown exclusion for this organisation's own
+  # hooks needs the whole URL prefix; 'lfreleng-actions/*' would match
+  # nothing here. Hook updates arrive as one grouped pull request.
+  - package-ecosystem: 'pre-commit'
+    directory: '/'
+    schedule:
+      interval: 'daily'
+    commit-message:
+      prefix: 'Chore'
+    cooldown:
+      default-days: 7
+      exclude:
+        - 'https://github.com/lfreleng-actions/*'
+    open-pull-requests-limit: 15
+    groups:
+      pre-commit-hooks:
+        patterns:
+          - '*'
