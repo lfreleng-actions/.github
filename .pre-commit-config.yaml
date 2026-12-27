@@ -76,7 +76,7 @@ repos:
       - id: mypy
         # The scripts/agents test suite imports pytest; without it the
         # fixture decorators are untyped and strict mode rejects them.
-        additional_dependencies: ["pytest==9.1.1"]
+        additional_dependencies: ["pytest==9.2.0"]
 
   - repo: https://github.com/btford/write-good
     rev: ab66ce10136dfad5146e69e70f82a3efac8842c1 # frozen: v1.0.8
@@ -109,7 +109,7 @@ repos:
   # self-repository audit. This fork understands it, for both step
   # 'uses:' and job-level reusable workflow calls.
   - repo: https://github.com/kjanat/actionlint
-    rev: 1a9278318c43b72cdf644214128fb0786d210147  # frozen: v1.17
+    rev: 220b76cfa568e00ed8b3c476898f849a722b88e2  # frozen: v1.17.1
     hooks:
       - id: actionlint
 
