@@ -4,7 +4,7 @@
 
 name-template: "v$RESOLVED_VERSION"
 tag-template: "v$RESOLVED_VERSION"
-change-template: "- $TITLE @$AUTHOR (#$NUMBER)"
+change-template: "- $CHANGE_TITLE @$CHANGE_AUTHOR (#$CHANGE_NUMBER)"
 sort-direction: ascending
 # Category labels live under 'when', and each category carries its own
 # 'semver-increment', per the release-drafter v7 category schema:
@@ -48,6 +48,14 @@ categories:
     when:
       labels:
         - "performance"
+  - title: "📦 Dependencies 📦"
+    semver-increment: "patch"
+    exclusive: true
+    collapse-after: 5
+    when:
+      labels:
+        - "dependencies"
+        - "github_actions"
   - title: "🔧 Maintenance 🔧"
     semver-increment: "patch"
     exclusive: true
@@ -57,8 +65,6 @@ categories:
         - "documentation"
         - "maintenance"
         - "repo"
-        - "dependencies"
-        - "github_actions"
         - "refactor"
         - "style"
         - "build"
